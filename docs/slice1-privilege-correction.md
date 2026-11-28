@@ -86,11 +86,11 @@ and denial; browser success, uncertain-response/reload/retry and storage cleanup
 PGlite is not independent-connection concurrency acceptance. The previously reported
 12 real PostgreSQL concurrency scenarios do not establish PostgREST/browser acceptance.
 
-For `unit3-http.mjs`, build with NEXT_PUBLIC_SUPABASE_URL and
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY unset and without a local environment file:
-the harness supplies its ephemeral loopback URL at runtime. A build with those
-public values already inlined will ignore that runtime URL. This limitation of the
-synthetic harness does not replace testing a normally configured local Supabase build.
+`unit3-http.mjs` builds its own copy of the app into `.next-test` against its
+loopback mock, so it works with or without a local environment file and leaves
+`.next` alone (see [development notes](development-notes.md#automated-checks)).
+This synthetic harness does not replace testing a normally configured local
+Supabase build.
 
 Repository verification on 2026-11-04: 230 Node tests passed (215 existing plus 15
 new), zero skips; all five SQL scripts executed under both grant profiles;
