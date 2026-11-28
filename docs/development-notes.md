@@ -216,11 +216,22 @@ node tests/unit3-http.mjs
 git diff --check
 ```
 
-The HTTP script starts the built Next server plus a synthetic local Auth/REST service.
-It exercises actual SDK calls, protected routes and Server Action POSTs, actor
-attribution, save/reload rendering and public intake. It uses no real credentials
-and is **not** proof of PostgreSQL persistence, live Supabase sessions or browser
-interaction. The production build must exist before running it.
+The HTTP script starts a synthetic local Auth/REST service, builds the app against
+it into `.next-test`, then starts that build. It exercises actual SDK calls, protected
+routes and Server Action POSTs, actor attribution, save/reload rendering and public
+intake. It does not need `npm run build` first and does not touch `.next`; the
+`npm run build` above is a separate check of the normal build.
+
+Next inlines `NEXT_PUBLIC_*` values at build time, which is why the script builds its
+own copy: a normal build made with `.env.local` contains the real project URL and
+publishable key and ignores a URL supplied at start. The script overrides the
+Supabase URL, publishable key, secret key and administrator allowlist with mock or
+placeholder values for both its build and server. Next still reads `.env.local`, if
+present, for any other variable. `next.config.ts` takes the output folder from
+`NEXT_DIST_DIR` (default `.next`); leave it unset outside tests.
+
+The HTTP script is **not** proof of PostgreSQL persistence, live Supabase sessions
+or browser interaction.
 
 ### Tracy's live/browser acceptance
 

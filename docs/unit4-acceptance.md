@@ -40,8 +40,10 @@ node tests/unit3-http.mjs --unit4
 git diff --check
 ```
 
-The HTTP test runs the built Next server and real SDK/action transport against a
-synthetic local Auth/REST service. It includes the Unit 3 checks plus status-action
+The HTTP test builds its own copy of the app into `.next-test`, pointed at a synthetic
+local Auth/REST service, and runs that server with the real SDK/action transport. It
+does not use or change the `.next` build from `npm run build`, and works with or without
+`.env.local` (see [development notes](development-notes.md#automated-checks)). It includes the Unit 3 checks plus status-action
 transport, denied access before RPC, verified attribution, stale feedback and mixed
 history rendering. It is not a PostgreSQL, live Supabase, or interactive browser test.
 SQL structure assertions in Node are not execution tests for the migration.
