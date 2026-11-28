@@ -3,11 +3,11 @@
 This is the single source of truth for where the project stands. Humans and coding agents read it at the start of every session and update it at the end of every step.
 
 **Current step:** Phase 5 — Slice 2b — Multiple animals per request (design next)
-**Next step:** MMAC-26 — Signed-in non-admin is redirected to login instead of access denied (fix before Stephanie gets an admin account)
+**Next step:** Pre-pilot task (Phase 4.5): distinguish auth service errors from "not signed in"
 **Live demo:** https://mmac-hub.vercel.app (portfolio demo, test data only). Deployed from `main` 2026-11-08; now includes Slice 2a (requested services).
 **Launch target:** live portfolio demo by Sunday 2026-11-08 evening. Shared with MMAC and employers; test data only.
-**Active branch:** `MMAC-10-roadmap-slice-2a-done` (work on short-lived branches, merged by pull request)
-**Last updated:** 2026-11-26
+**Active branch:** `MMAC-26-non-admin-denied-redirect` (work on short-lived branches, merged by pull request)
+**Last updated:** 2026-11-28
 
 ---
 
@@ -100,7 +100,10 @@ Gate: Stephanie reviews the portfolio demo and signs off. Do not start until the
 - [ ] Privacy notice on the form (what's collected, who sees it, retention)
 - [ ] Finish the "After launch" acceptance tests (conflict, lost response, duplicate tab, storage failure, log check)
 - [ ] "Submit another request" on the success card (move from Parking lot)
-- [ ] Investigate and fix before Stephanie gets an admin account: `node tests/unit3-http.mjs --unit4` fails at the "wrong admin → /admin/denied" redirect (gets /admin/login). Pre-existing; reproduced on the code before Slice 2a step 2.
+- [x] **MMAC-26** — test-harness bug; app behavior correct. Done 2026-11-28.
+  - `node tests/unit3-http.mjs --unit4` got /admin/login instead of /admin/denied when the build had read `.env.local`: the real Supabase URL was inlined, so the harness's mock and session cookie were ignored. The harness now builds its own copy into `.next-test` against the mock.
+  - Manual check, 2026-11-28: Tracy signed in locally as a non-admin test user → /admin/denied; then visited /admin/requests directly → /admin/denied. Real-browser non-admin denial verified.
+- [ ] Distinguish auth service errors from 'not signed in' in requireAdmin and signInAdmin; log error type only.
 - [ ] Admin account for Stephanie + 20-minute walkthrough
 - [ ] Go live; portfolio demo stays separate on the dev database
 

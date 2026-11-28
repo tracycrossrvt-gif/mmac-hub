@@ -1,13 +1,16 @@
 /* Integration check for the production Next server and actual Supabase SDK.
  * Auth and REST are synthetic local HTTP services, NOT live Supabase/PostgreSQL.
- * Run after npm run build. No credentials, dependencies or application files change.
+ * Builds its own copy of the app into .next-test, so no prior build is needed and
+ * .next is left alone. Next inlines NEXT_PUBLIC_* values at build time, so the
+ * build must already point at the mock. Supabase and allowlist variables are
+ * overridden below and take priority over .env.local.
  */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { caseFixture } from "./fixtures/case.mjs";
 const requireModule = createRequire(import.meta.url);
@@ -98,16 +101,45 @@ await once(portProbe, "listening");
 const appPort = portProbe.address().port;
 await new Promise((resolve) => portProbe.close(resolve));
 const base = `http://127.0.0.1:${appPort}`;
+const distDir = ".next-test";
+const env = { ...process.env, NEXT_DIST_DIR: distDir,
+  NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${mock.address().port}`,
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "unit3-public-test-placeholder",
+  SUPABASE_SECRET_KEY: "unit3-privileged-test-placeholder", MMAC_ADMIN_USER_IDS: approvedId };
+async function buildTestApp() {
+  // A custom distDir makes Next rewrite these files; put them back afterwards.
+  const originals = ["tsconfig.json", "next-env.d.ts"].map((file) => {
+    try { return [file, readFileSync(file)]; } catch { return [file, null]; }
+  });
+  rmSync(distDir, { recursive: true, force: true });
+  console.log(`Building the test app into ${distDir}...`);
+  // Asynchronous so the mock in this process can still answer during the build.
+  const build = spawn(process.execPath, ["node_modules/next/dist/bin/next", "build"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let output = "";
+  build.stdout.on("data", (data) => { output += data; });
+  build.stderr.on("data", (data) => { output += data; });
+  try {
+    const [code] = await once(build, "close");
+    if (code !== 0) {
+      console.error(output.slice(-4000));
+      throw new Error("Test build failed");
+    }
+  } finally {
+    for (const [file, content] of originals) {
+      if (content) writeFileSync(file, content);
+      else rmSync(file, { force: true });
+    }
+  }
+}
+try { await buildTestApp(); } catch (error) { mock.close(); throw error; }
 const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(appPort), "-H", "127.0.0.1"], {
-  env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${mock.address().port}`,
-    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "unit3-public-test-placeholder",
-    SUPABASE_SECRET_KEY: "unit3-privileged-test-placeholder", MMAC_ADMIN_USER_IDS: approvedId },
+  env,
   stdio: ["ignore", "pipe", "pipe"],
 });
 let serverOutput = "";
 child.stdout.on("data", (data) => { serverOutput += data; });
 child.stderr.on("data", (data) => { serverOutput += data; });
-const manifest = JSON.parse(readFileSync(".next/server/server-reference-manifest.json", "utf8"));
+const manifest = JSON.parse(readFileSync(`${distDir}/server/server-reference-manifest.json`, "utf8"));
 function actionId(name) {
   const entry = Object.entries(manifest.node).find(([, action]) => action.exportedName === name);
   assert.ok(entry, `Built server action ${name} exists`);
