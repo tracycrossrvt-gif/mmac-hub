@@ -6,8 +6,8 @@ This is the single source of truth for where the project stands. Humans and codi
 **Next step:** Pre-pilot task (Phase 4.5): distinguish auth service errors from "not signed in"
 **Live demo:** https://mmac-hub.vercel.app (portfolio demo, test data only). Deployed from `main` 2026-11-08; now includes Slice 2a (requested services).
 **Launch target:** live portfolio demo by Sunday 2026-11-08 evening. Shared with MMAC and employers; test data only.
-**Active branch:** `MMAC-26-non-admin-denied-redirect` (work on short-lived branches, merged by pull request)
-**Last updated:** 2026-11-28
+**Active branch:** `MMAC-14-demo-script` (work on short-lived branches, merged by pull request)
+**Last updated:** 2026-12-02
 
 ---
 
@@ -93,6 +93,7 @@ Direction: photographic hero, approachable service cards, warm sage and blue pal
 Gate: Stephanie reviews the portfolio demo and signs off. Do not start until then.
 
 - [ ] Stephanie demo review and sign-off (record date and any requested changes)
+  - Demo script: docs/DEMO.md (MMAC-14); meeting 2026-12-03.
 - [ ] Decide account ownership (MMAC-owned Supabase/Vercel vs Tracy's) and Supabase plan (paid tier to avoid pausing)
 - [ ] New production Supabase project: link, db push all migrations (no seed), verify with the 1b-db queries (D1–D5)
 - [ ] Production Vercel deployment with its own env vars; demo banner turned off via setting
