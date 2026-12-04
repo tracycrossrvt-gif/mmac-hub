@@ -35,4 +35,25 @@ Give a 5-minute walkthrough of the live demo (https://mmac-hub.vercel.app), then
 
 ## 5. Questions for MMAC
 
-To be added before the meeting.
+### Pilot setup
+
+- Who should receive an email when a new request comes in?
+- Who needs an admin login?
+- **Account ownership:** should the Supabase and Vercel accounts belong to MMAC? Can MMAC cover a paid Supabase plan (~$25/month) so the site stays fast and never pauses?
+- **Privacy:** how long should requests be kept, and who may see them?
+
+### Intake content
+
+- Are "Surgery", "Medical care", "Vaccine clinic" and "Not sure" the right public categories? Any wording changes?
+- Should each category have a one-line description?
+- Should "Other" species (e.g. rabbits) see any categories, or only "Not sure"?
+- One-line descriptions for the Our Programs service tiles.
+
+### Assets
+
+- The original MMAC logo file (SVG or high-resolution PNG).
+- A photo for the Our Programs page.
+
+### What comes next
+
+- After intake, what slows MMAC down most today: tracking cases, scheduling appointments, coordinating with vets, or something else? (This sets the order of the next modules.)
