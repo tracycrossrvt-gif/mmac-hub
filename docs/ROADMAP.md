@@ -7,7 +7,7 @@ This is the single source of truth for where the project stands. Humans and codi
 **Live demo:** https://mmac-hub.vercel.app (portfolio demo, test data only). Deployed from `main` 2026-11-08; now includes Slice 2a (requested services).
 **Launch target:** live portfolio demo by Sunday 2026-11-08 evening. Shared with MMAC and employers; test data only.
 **Active branch:** `MMAC-14-demo-questions` (work on short-lived branches, merged by pull request)
-**Last updated:** 2026-12-04
+**Last updated:** 2026-12-09
 
 ---
 
@@ -165,6 +165,7 @@ Step 3 of the Get Help workflow ("Request Services") for a single animal, using 
     - Done 2026-11-20: browser-tested locally (dog + Surgery submission shows "Belikin: Surgery" under Requested Help in admin detail). Merged to `main` via PR #3; Vercel deployed.
   - **Merge order: apply the migration to the dev DB (step 3) BEFORE merging to main.** The new code asks for columns and function inputs that only exist after the migration. Merging first breaks the live admin detail page and public submissions.
 - [ ] **Slice 2b — Multiple animals per request** ← current
+  - [ ] Design doc: docs/slice2b-multiple-animals.md (draft 2026-12-09; awaiting Tracy's review; cap of 3 animals pending Stephanie review)
 
 ---
 
