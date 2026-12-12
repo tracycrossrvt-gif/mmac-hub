@@ -2,11 +2,11 @@
 
 This is the single source of truth for where the project stands. Humans and coding agents read it at the start of every session and update it at the end of every step.
 
-**Current step:** Slice 2b public form (MMAC-17)
-**Next step:** Pre-pilot task (Phase 4.5): distinguish auth service errors from "not signed in"
+**Current step:** Pre-pilot task (Phase 4.5): distinguish auth service errors from "not signed in" (MMAC-32)
+**Next step:** Stephanie demo review and sign-off (Phase 4.5 gate)
 **Live demo:** https://mmac-hub.vercel.app (portfolio demo, test data only). Deployed from `main` 2026-11-08; now includes Slice 2a (requested services).
 **Launch target:** live portfolio demo by Sunday 2026-11-08 evening. Shared with MMAC and employers; test data only.
-**Active branch:** `MMAC-17-multi-animal-form` (work on short-lived branches, merged by pull request)
+**Active branch:** `MMAC-32-auth-service-errors` (work on short-lived branches, merged by pull request)
 **Last updated:** 2026-12-12
 
 ---
@@ -104,7 +104,7 @@ Gate: Stephanie reviews the portfolio demo and signs off. Do not start until the
 - [x] **MMAC-26** — test-harness bug; app behavior correct. Done 2026-11-28.
   - `node tests/unit3-http.mjs --unit4` got /admin/login instead of /admin/denied when the build had read `.env.local`: the real Supabase URL was inlined, so the harness's mock and session cookie were ignored. The harness now builds its own copy into `.next-test` against the mock.
   - Manual check, 2026-11-28: Tracy signed in locally as a non-admin test user → /admin/denied; then visited /admin/requests directly → /admin/denied. Real-browser non-admin denial verified.
-- [ ] Distinguish auth service errors from 'not signed in' in requireAdmin and signInAdmin; log error type only.
+- [ ] **MMAC-32** Distinguish auth service errors from 'not signed in' in requireAdmin and signInAdmin; log error type only. ← current
 - [ ] Admin account for Stephanie + 20-minute walkthrough
 - [ ] Go live; portfolio demo stays separate on the dev database
 
@@ -164,7 +164,7 @@ Step 3 of the Get Help workflow ("Request Services") for a single animal, using 
   - [x] Step 4: browser check, then PR and merge to `main` (Vercel deploys)
     - Done 2026-11-20: browser-tested locally (dog + Surgery submission shows "Belikin: Surgery" under Requested Help in admin detail). Merged to `main` via PR #3; Vercel deployed.
   - **Merge order: apply the migration to the dev DB (step 3) BEFORE merging to main.** The new code asks for columns and function inputs that only exist after the migration. Merging first breaks the live admin detail page and public submissions.
-- [ ] **Slice 2b — Multiple animals per request** ← current
+- [x] **Slice 2b — Multiple animals per request** ✅ Complete 2026-12-12
   - 2026-12-06: Sprint 2 planned in Jira. Slice 2b split into design doc (MMAC-34), save (MMAC-35), form (MMAC-17) and admin view (MMAC-36); MMAC-32 secondary. Default: up to 3 animals per request, pending MMAC review. New go-live tracking: MMAC-37 open product decisions, MMAC-38 register of defaults awaiting MMAC review, MMAC-39 post-go-live support plan.
   - [x] **MMAC-34** Design doc: docs/slice2b-multiple-animals.md (full design 2026-12-12; merged via PR #10; defaults D1–D10 pending MMAC review)
   - [x] **MMAC-35** Save: migration, contract v3, SQL + Node tests. Apply the migration to the dev DB before merging to `main`.
@@ -174,8 +174,9 @@ Step 3 of the Get Help workflow ("Request Services") for a single animal, using 
   - [x] **MMAC-36** Admin view: every animal in entered order; animal count on the request list
     - 2026-12-12: done on `MMAC-36-admin-multiple-animals` (not merged). Shared ordering helper (sort_order, nulls last, then created_at, then id); detail sorts animals and numbers cards ("Animal 2 of 3 · Pepper · Cat") when there's more than one, keeping the page's existing species capitalisation; list shows "N animals: …" and no longer hides a request with no animals. No migration needed (service_role already has table SELECT on request_animals). Node 372/372 with PGlite; tsc, lint, build clean. Single-animal markup identical before and after; browser check against the dev project at 375 and 1280 matched the live site (Tracy, 2026-12-12).
     - Merged to `main` via PR #12.
-  - [ ] **MMAC-17** Form: add/remove up to 3 animals, per-animal prescreen and services ← current
+  - [x] **MMAC-17** Form: add/remove up to 3 animals, per-animal prescreen and services
     - 2026-12-12: code and tests done on `MMAC-17-multi-animal-form` (not merged). One card per animal (useFieldArray), "Add another animal" up to 3, then the limit message (D4); Remove on animals 2 and 3 only (D5), with focus moving to the card above and one polite live region for added / removed / pruned-services announcements; ids prefixed `animal-N-`; error summary entries name the animal ("Animal 2 (Pepper): …", D8) in page order; services and their pruning per animal. New attempts are contract v3; saved v1/v2 attempts restore as one animal, stay locked and retry exactly as saved. Restore now uses `toFormValues`. Schemas renamed per design §7: `getHelpSchema` is v3, `getHelpV2Schema` is the frozen v2. Success card (D10, copy chosen by Tracy): heading "Request received." with "We received your request for Biscuit, Pepper and Animal 3. Macon Moves Animal Care will review it."; after a reload once complete it shows the existing text. The Slice 2a hint "Start with one animal…" is removed (Tracy). Node 392/392 with PGlite; tsc, lint, build clean. Local dev server against the dev project: two fictional v3 requests (one animal; three animals: dog with Surgery, unaltered female cat, unnamed other) sent through the form's Server Action, both returned success with status new. Browser check passed at 375 / 768 / 1280 (Tracy, 2026-12-12): add/remove including keyboard, error summary naming, three-animal submit, success card, and the admin view.
+    - Merged to `main` via PR #13 (2026-12-12).
 
 ---
 
