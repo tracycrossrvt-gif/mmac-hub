@@ -85,10 +85,10 @@ select pg_temp.assert_true((select count(*) = 1 from pg_proc p join pg_namespace
   where n.nspname = 'public' and p.proname = 'submit_public_assistance_request'), 'exactly one submit function');
 select pg_temp.assert_true(to_regprocedure('public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[])') is null,
   'old 22-argument signature dropped');
-select pg_temp.assert_true(to_regprocedure('public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[],smallint,uuid[],boolean)') is not null,
+select pg_temp.assert_true(to_regprocedure('public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[],smallint,uuid[],boolean,jsonb)') is not null,
   'new signature exists');
 select pg_temp.assert_true((select prosecdef and proconfig = array['search_path=""'] from pg_proc
-  where oid = 'public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[],smallint,uuid[],boolean)'::regprocedure),
+  where oid = 'public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[],smallint,uuid[],boolean,jsonb)'::regprocedure),
   'security definer with empty search_path');
 
 -- 2. Public options come from the migration ---------------------------------------
@@ -243,9 +243,9 @@ drop trigger test_reject_requested_service on public.request_animal_services;
 select pg_temp.assert_true(pg_temp.counts() = (select before_counts from services_test_state), 'late failure rolls back everything');
 
 -- 15. Privileges -----------------------------------------------------------------------
-select pg_temp.assert_true(not has_function_privilege('anon', 'public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[],smallint,uuid[],boolean)', 'EXECUTE')
-  and not has_function_privilege('authenticated', 'public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[],smallint,uuid[],boolean)', 'EXECUTE')
-  and has_function_privilege('service_role', 'public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[],smallint,uuid[],boolean)', 'EXECUTE'),
+select pg_temp.assert_true(not has_function_privilege('anon', 'public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[],smallint,uuid[],boolean,jsonb)', 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[],smallint,uuid[],boolean,jsonb)', 'EXECUTE')
+  and has_function_privilege('service_role', 'public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[],smallint,uuid[],boolean,jsonb)', 'EXECUTE'),
   'EXECUTE only for service_role');
 select pg_temp.assert_true(has_column_privilege('service_role', 'public.services', 'is_public_request_option', 'SELECT')
   and has_column_privilege('service_role', 'public.services', 'species_scope', 'SELECT')
