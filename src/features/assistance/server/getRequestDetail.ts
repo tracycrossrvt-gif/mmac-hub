@@ -5,6 +5,7 @@ import { requireAdmin } from "@/features/auth/server/requireAdmin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isStatusTransitionAllowed, requestStatuses } from "../statusWorkflow";
 import { caseOutcomes, interactionTypes } from "../interactionOptions";
+import { sortRequestAnimals } from "../components/animalOrder";
 
 const text = z.string().nullable();
 const prescreenSchema = z.object({
@@ -26,6 +27,8 @@ export const requestDetailSchema = z.object({
   service_area: z.object({ name: z.string(), state: z.string() }).nullable(),
   request_animals: z.array(z.object({
     id: z.uuid(), outcome: text, outcome_notes: text,
+    // The applicant's order (Slice 2b). Null only for a row the public form didn't write.
+    sort_order: z.number().int().nullable(), created_at: z.string(),
     // "Not sure — I'd like advice" on the public form (Slice 2a).
     service_advice_requested: z.boolean(),
     animal: z.object({ name: text, species: z.string(), sex: text, altered_status: text,
@@ -80,7 +83,7 @@ export async function getRequestDetail(requestId: string) {
       ),
       service_area:service_areas!assistance_requests_service_area_id_fkey (name, state),
       request_animals (
-        id, outcome, outcome_notes, service_advice_requested,
+        id, sort_order, created_at, outcome, outcome_notes, service_advice_requested,
         animal:animals!request_animals_animal_id_fkey (
           name, species, sex, altered_status, age_years, breed, color_description, microchip_number, notes
         ),
@@ -96,7 +99,9 @@ export async function getRequestDetail(requestId: string) {
     `).eq("id", requestId).maybeSingle();
     if (error) throw new Error("Request read failed");
     if (!data) return null;
-    const request = requestDetailSchema.parse(data);
+    const parsed = requestDetailSchema.parse(data);
+    // Sorted here rather than by PostgREST, so the order is deterministic and testable.
+    const request = { ...parsed, request_animals: sortRequestAnimals(parsed.request_animals) };
 
     // Page by immutable ID to avoid the API row cap silently truncating history.
     // Operational ordering is applied after collecting every page.
