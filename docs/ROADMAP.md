@@ -2,12 +2,12 @@
 
 This is the single source of truth for where the project stands. Humans and coding agents read it at the start of every session and update it at the end of every step.
 
-**Current step:** Phase 5 — Slice 2b — Multiple animals per request (design next)
+**Current step:** Slice 2b design doc (MMAC-34)
 **Next step:** Pre-pilot task (Phase 4.5): distinguish auth service errors from "not signed in"
 **Live demo:** https://mmac-hub.vercel.app (portfolio demo, test data only). Deployed from `main` 2026-11-08; now includes Slice 2a (requested services).
 **Launch target:** live portfolio demo by Sunday 2026-11-08 evening. Shared with MMAC and employers; test data only.
-**Active branch:** `MMAC-14-demo-questions` (work on short-lived branches, merged by pull request)
-**Last updated:** 2026-12-09
+**Active branch:** `MMAC-34-slice2b-design` (work on short-lived branches, merged by pull request)
+**Last updated:** 2026-12-12
 
 ---
 
@@ -165,7 +165,11 @@ Step 3 of the Get Help workflow ("Request Services") for a single animal, using 
     - Done 2026-11-20: browser-tested locally (dog + Surgery submission shows "Belikin: Surgery" under Requested Help in admin detail). Merged to `main` via PR #3; Vercel deployed.
   - **Merge order: apply the migration to the dev DB (step 3) BEFORE merging to main.** The new code asks for columns and function inputs that only exist after the migration. Merging first breaks the live admin detail page and public submissions.
 - [ ] **Slice 2b — Multiple animals per request** ← current
-  - [ ] Design doc: docs/slice2b-multiple-animals.md (draft 2026-12-09; awaiting Tracy's review; cap of 3 animals pending Stephanie review)
+  - 2026-12-06: Sprint 2 planned in Jira. Slice 2b split into design doc (MMAC-34), save (MMAC-35), form (MMAC-17) and admin view (MMAC-36); MMAC-32 secondary. Default: up to 3 animals per request, pending MMAC review. New go-live tracking: MMAC-37 open product decisions, MMAC-38 register of defaults awaiting MMAC review, MMAC-39 post-go-live support plan.
+  - [ ] **MMAC-34** Design doc: docs/slice2b-multiple-animals.md (outline draft 2026-12-09; full design 2026-12-12, awaiting Tracy's review; defaults D1–D9 pending MMAC review)
+  - [ ] **MMAC-35** Save: migration, contract v3, SQL + Node tests. Apply the migration to the dev DB before merging to `main`.
+  - [ ] **MMAC-36** Admin view: every animal in entered order; animal count on the request list
+  - [ ] **MMAC-17** Form: add/remove up to 3 animals, per-animal prescreen and services
 
 ---
 
@@ -179,7 +183,7 @@ Step 3 of the Get Help workflow ("Request Services") for a single animal, using 
 
 ## End-of-project cleanup
 
-- [ ] Correct the stack on the portfolio case study: Next.js App Router, TypeScript, React, Tailwind, Supabase Auth + PostgreSQL, React Hook Form, Zod
+- [x] Correct the stack on the portfolio case study: Next.js App Router, TypeScript, React, Tailwind, Supabase Auth + PostgreSQL, React Hook Form, Zod (done 2026-11-22, MMAC-11)
 - [ ] Use one organization name everywhere. Some diagrams say "Macon Moves Animal Coalition."
 - [ ] Regenerate or redraw the Target ERD images, which have garbled table names
 - [ ] Relabel the "Core Workflows (MVP)" image as product vision. Clinics and volunteer/donate are not in the MVP.
@@ -195,3 +199,6 @@ Things noticed during a step but out of scope. Triage these between steps.
 - Get Involved page is one section for launch — add volunteer sign-up and other ways to help later.
 - Service tiles have names only — add one-line descriptions from MMAC.
 - `services` and `request_animal_services` likely carry Supabase's default anon/authenticated write grants (blocked by RLS with no policies). Consider a privilege-normalization step like 20260919000000. Found in Slice 2a.
+- Public free-text fields (help summary, medical concerns, notes) have no maximum length in Zod or the database. Slice 2b triples the per-animal text per request; consider sensible caps. Found in MMAC-34.
+- The admin request list joins `request_animals!inner`, so a request with no animals would not appear at all. Not reachable from the public form; matters once staff can create or edit requests. Found in MMAC-34.
+- Optional: a fictional three-animal request in `seed.sql` for local demos of Slice 2b. Found in MMAC-34.
