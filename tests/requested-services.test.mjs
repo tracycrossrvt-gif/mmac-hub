@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createFormControl } from "react-hook-form";
+import { find, getHelpFormHarness, textOf } from "./helpers/get-help-form.mjs";
 import { appLoader } from "./helpers/load-app.mjs";
 import { caseFixture } from "./fixtures/case.mjs";
 
@@ -35,7 +35,7 @@ const legacyInput = (overrides = {}) => ({
 const input = (overrides = {}) => legacyInput({ serviceIds: [surgery], serviceAdviceRequested: false, ...overrides });
 
 const load = appLoader();
-const { getHelpSchema, servicesRequiredMessage, otherSpeciesServicesMessage } =
+const { getHelpV2Schema, servicesRequiredMessage, otherSpeciesServicesMessage } =
   load("src/features/assistance/validation/getHelpSchema.ts");
 const { optionsForSpecies, serviceAdviceLabel } = load("src/features/assistance/serviceOptions.ts");
 const issuesOf = (result) => result.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
@@ -44,33 +44,33 @@ const issuesOf = (result) => result.error.issues.map((issue) => `${issue.path.jo
 
 test("services, advice only, and both are valid; output is lowercased and sorted", () => {
   for (const [serviceIds, serviceAdviceRequested] of [[[surgery], false], [[], true], [[vaccineClinic, surgery], true]]) {
-    assert.equal(getHelpSchema.safeParse(input({ serviceIds, serviceAdviceRequested })).success, true);
+    assert.equal(getHelpV2Schema.safeParse(input({ serviceIds, serviceAdviceRequested })).success, true);
   }
-  const parsed = getHelpSchema.parse(input({ serviceIds: [vaccineClinic.toUpperCase(), surgery] }));
+  const parsed = getHelpV2Schema.parse(input({ serviceIds: [vaccineClinic.toUpperCase(), surgery] }));
   assert.deepEqual(plain(parsed.serviceIds), [surgery, vaccineClinic]);
 });
 
 test("the fixed category IDs (version nibble 0) are accepted as format-valid", () => {
-  assert.equal(getHelpSchema.safeParse(input({ serviceIds: [surgery, medicalCare, vaccineClinic] })).success, true);
+  assert.equal(getHelpV2Schema.safeParse(input({ serviceIds: [surgery, medicalCare, vaccineClinic] })).success, true);
 });
 
 test("required: neither a service nor advice reports the plain-language message", () => {
-  const result = getHelpSchema.safeParse(input({ serviceIds: [], serviceAdviceRequested: false }));
+  const result = getHelpV2Schema.safeParse(input({ serviceIds: [], serviceAdviceRequested: false }));
   assert.deepEqual(issuesOf(result), [`serviceIds: ${servicesRequiredMessage}`]);
   assert.equal(servicesRequiredMessage, "Choose at least one service, or choose “Not sure — I'd like advice.”");
 });
 
 test("the services rule reports in the same pass as other field errors", () => {
-  const result = getHelpSchema.safeParse(input({ species: "", firstName: "", serviceIds: [], serviceAdviceRequested: false }));
+  const result = getHelpV2Schema.safeParse(input({ species: "", firstName: "", serviceIds: [], serviceAdviceRequested: false }));
   assert.deepEqual(issuesOf(result).sort(), [
     "firstName: First name is required.", `serviceIds: ${servicesRequiredMessage}`, "species: Select a species.",
   ]);
 });
 
 test("species other may only ask for advice", () => {
-  assert.deepEqual(issuesOf(getHelpSchema.safeParse(input({ species: "other", serviceIds: [surgery] }))),
+  assert.deepEqual(issuesOf(getHelpV2Schema.safeParse(input({ species: "other", serviceIds: [surgery] }))),
     [`serviceIds: ${otherSpeciesServicesMessage}`]);
-  assert.equal(getHelpSchema.safeParse(input({ species: "other", serviceIds: [], serviceAdviceRequested: true })).success, true);
+  assert.equal(getHelpV2Schema.safeParse(input({ species: "other", serviceIds: [], serviceAdviceRequested: true })).success, true);
 });
 
 for (const [label, overrides] of [
@@ -86,7 +86,7 @@ for (const [label, overrides] of [
 ]) {
   test(`${label} fails validation without crashing`, () => {
     let result;
-    assert.doesNotThrow(() => { result = getHelpSchema.safeParse(input(overrides)); });
+    assert.doesNotThrow(() => { result = getHelpV2Schema.safeParse(input(overrides)); });
     assert.equal(result.success, false);
   });
 }
@@ -153,18 +153,21 @@ function memoryStorage() {
   const values = new Map();
   return { values, getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) };
 }
-const formData = (overrides) => getHelpSchema.parse(input(overrides));
+const formData = (overrides) => getHelpV2Schema.parse(input(overrides));
+// Since MMAC-17 the form creates v3 attempts; a v2 attempt can only come from a
+// tab that saved it before then. Write it as that tab did.
+const saveV2 = (s, data = formData(), state = "pending") => s.setItem(attempts.submissionStorageKey,
+  JSON.stringify({ version: 1, state, submission: { submissionId, contractVersion: 2, data } }));
 
-test("new attempts save contract 2 with the services; the snapshot is frozen", () => {
+test("a saved contract 2 attempt keeps its services, restores frozen and retries exactly as saved", () => {
   const s = memoryStorage();
-  const pending = attempts.beginSubmissionAttempt(s, formData({ serviceIds: [vaccineClinic, surgery], serviceAdviceRequested: true }), () => submissionId);
-  const saved = JSON.parse(s.getItem(attempts.submissionStorageKey));
-  assert.equal(saved.submission.contractVersion, 2);
-  assert.deepEqual(saved.submission.data.serviceIds, [surgery, vaccineClinic]);
-  assert.equal(saved.submission.data.serviceAdviceRequested, true);
-  assert.throws(() => pending.submission.data.serviceIds.push(medicalCare));
+  saveV2(s, formData({ serviceIds: [vaccineClinic, surgery], serviceAdviceRequested: true }));
   const restored = attempts.readSubmissionAttempt(s);
-  assert.equal(JSON.stringify(attempts.verifyPendingAttempt(s, restored)), JSON.stringify(pending.submission));
+  assert.equal(restored.submission.contractVersion, 2);
+  assert.deepEqual(plain(restored.submission.data.serviceIds), [surgery, vaccineClinic]);
+  assert.equal(restored.submission.data.serviceAdviceRequested, true);
+  assert.throws(() => restored.submission.data.serviceIds.push(medicalCare));
+  assert.equal(JSON.stringify(attempts.verifyPendingAttempt(s, restored)), JSON.stringify(restored.submission));
 });
 
 for (const state of ["pending", "conflict"]) {
@@ -197,7 +200,7 @@ for (const [label, tamper] of [
 ]) {
   test(`tampered snapshot fails closed: ${label}`, () => {
     const s = memoryStorage();
-    attempts.beginSubmissionAttempt(s, formData(), () => submissionId);
+    saveV2(s);
     const raw = JSON.parse(s.getItem(attempts.submissionStorageKey));
     tamper(raw);
     s.setItem(attempts.submissionStorageKey, JSON.stringify(raw));
@@ -215,54 +218,22 @@ test("options are filtered by species; other and unanswered get none", () => {
 });
 
 // --- Form -----------------------------------------------------------------------------------
+// Slice 2a rules, per animal since MMAC-17: every id is prefixed "animal-<position>-".
 
-function find(node, predicate, found = []) {
-  if (!node || typeof node !== "object") return found;
-  if (predicate(node)) found.push(node);
-  for (const child of [node.props?.children].flat(Infinity)) find(child, predicate, found);
-  return found;
-}
-const textOf = (node) => typeof node === "string" ? node : [node?.props?.children].flat(Infinity).map((c) =>
-  typeof c === "string" || typeof c === "number" ? String(c) : c && typeof c === "object" ? textOf(c) : "").join("");
-const tick = () => new Promise((resolve) => setImmediate(resolve));
-
-async function formHarness(props) {
-  const values = new Map();
-  const storage = { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) };
-  const states = [], refs = [], effects = [];
-  let si = 0, ri = 0, mounted = false, form;
-  const loadForm = appLoader({
-    react: {
-      useState(initial) { const i = si++; if (!(i in states)) states[i] = initial; return [states[i], (v) => { states[i] = typeof v === "function" ? v(states[i]) : v; }]; },
-      useRef(initial) { const i = ri++; return refs[i] ??= { current: initial }; },
-      useEffect(effect) { if (!mounted) effects.push(effect); },
-    },
-    "react-hook-form": {
-      useForm(formOptions) { form ??= createFormControl(formOptions); return { ...form, formState: { errors: form.control._formState.errors, isSubmitting: false } }; },
-      useWatch({ name }) { return form.control._formValues[name]; },
-    },
-    "@/features/assistance/actions/submitGetHelpRequest": { async submitGetHelpRequest() { throw new Error("not sent in these tests"); } },
-  }, {}, { window: { sessionStorage: storage }, queueMicrotask });
-  const { GetHelpForm } = loadForm("src/features/assistance/components/GetHelpForm.tsx");
-  const render = () => { si = 0; ri = 0; const tree = GetHelpForm(props); mounted = true; return tree; };
-  render(); effects.forEach((effect) => effect()); await tick();
-  return { render, get form() { return form; } };
-}
-const serviceInputs = (tree) => find(tree, (n) => n.type === "input" && /^service-\d+$/.test(n.props.id ?? ""));
-const serviceNames = (tree) => find(tree, (n) => n.type === "label" && find(n, (c) => /^service-\d+$/.test(c.props?.id ?? "")).length)
-  .map((label) => textOf(label));
-const changeSpecies = async (h, value) => {
-  const select = find(h.render(), (n) => n.type === "select" && n.props.id === "species")[0];
-  await select.props.onChange({ target: { name: "species", value }, type: "change" });
-};
+const formHarness = (props) => getHelpFormHarness({ props });
+const serviceInputs = (tree, position = 1) =>
+  find(tree, (n) => n.type === "input" && new RegExp(`^animal-${position}-service-\\d+$`).test(n.props.id ?? ""));
+const serviceNames = (tree, position = 1) => find(tree, (n) => n.type === "label" &&
+  find(n, (c) => new RegExp(`^animal-${position}-service-\\d+$`).test(c.props?.id ?? "")).length).map((label) => textOf(label));
+const changeSpecies = (h, value, position = 1) => h.changeSpecies(position, value);
 
 test("before a species is chosen only “Not sure” is offered, with a hint", async () => {
   const h = await formHarness({ serviceOptions: options });
   const tree = h.render();
   assert.equal(serviceInputs(tree).length, 0);
-  assert.equal(find(tree, (n) => n.props?.id === "service-advice").length, 1);
+  assert.equal(find(tree, (n) => n.props?.id === "animal-1-service-advice").length, 1);
   assert.match(textOf(tree), /Choose a species above to see the services we can help with\./);
-  assert.match(textOf(tree), /Which services are you asking about\?/);
+  assert.match(textOf(tree), /Which services are you asking about for Animal 1\?/);
   assert.match(textOf(tree), new RegExp(serviceAdviceLabel));
 });
 
@@ -275,22 +246,25 @@ test("dog, cat and other show the right options in catalog order", async () => {
   assert.deepEqual(serviceNames(h.render()), ["Surgery", "Medical care", "Vaccine clinic"]);
   await changeSpecies(h, "other");
   assert.equal(serviceInputs(h.render()).length, 0);
-  assert.equal(find(h.render(), (n) => n.props?.id === "service-advice").length, 1);
+  assert.equal(find(h.render(), (n) => n.props?.id === "animal-1-service-advice").length, 1);
 });
 
-test("changing species removes selections that no longer apply and announces it", async () => {
+test("changing species removes selections that no longer apply and says so", async () => {
   const h = await formHarness({ serviceOptions: options });
   await changeSpecies(h, "dog");
-  h.form.setValue("serviceIds", [surgery, dogOnly]);
+  h.form.setValue("animals.0.serviceIds", [surgery, dogOnly]);
   await changeSpecies(h, "cat");
-  assert.deepEqual(plain(h.form.control._formValues.serviceIds), [surgery]);
-  const live = () => find(h.render(), (n) => n.props?.["aria-live"] === "polite")[0];
-  assert.equal(textOf(live()), "Test dog-only option was removed because it isn't offered for this animal.");
+  assert.deepEqual(plain(h.form.control._formValues.animals[0].serviceIds), [surgery]);
+  const dogNotice = "Test dog-only option was removed because it isn't offered for this animal.";
+  assert.equal(h.liveText(), `Animal 1: ${dogNotice}`);
+  const visible = () => textOf(find(h.render(), (n) => n.type === "fieldset" && /animal-1-services-hint/.test(n.props["aria-describedby"] ?? ""))[0]);
+  assert.match(visible(), new RegExp(dogNotice));
   await changeSpecies(h, "other");
-  assert.deepEqual(plain(h.form.control._formValues.serviceIds), []);
-  assert.equal(textOf(live()), "Surgery was removed. For other animals, choose “Not sure — I'd like advice” and tell us what you need below.");
-  await changeSpecies(h, "dog"); // Nothing removed: the old notice is cleared.
-  assert.equal(textOf(live()), "");
+  assert.deepEqual(plain(h.form.control._formValues.animals[0].serviceIds), []);
+  const otherNotice = "Surgery was removed. For other animals, choose “Not sure — I'd like advice” and tell us what you need below.";
+  assert.equal(h.liveText(), `Animal 1: ${otherNotice}`);
+  await changeSpecies(h, "dog"); // Nothing removed: the visible notice is cleared.
+  assert.doesNotMatch(visible(), /was removed/);
 });
 
 test("when options fail to load, only “Not sure” is offered with an explanation", async () => {
@@ -298,28 +272,25 @@ test("when options fail to load, only “Not sure” is offered with an explanat
   await changeSpecies(h, "dog");
   const tree = h.render();
   assert.equal(serviceInputs(tree).length, 0);
-  assert.equal(find(tree, (n) => n.props?.id === "service-advice").length, 1);
+  assert.equal(find(tree, (n) => n.props?.id === "animal-1-service-advice").length, 1);
   assert.match(textOf(tree), /We couldn.t load the list of services right now\./);
 });
 
-for (const [species, target] of [["dog", "#service-0"], ["other", "#service-advice"]]) {
+for (const [species, target] of [["dog", "#animal-1-service-0"], ["other", "#animal-1-service-advice"]]) {
   test(`error summary lists the services error in form order, linking to ${target}`, async () => {
     const h = await formHarness({ serviceOptions: options });
     await changeSpecies(h, species);
-    const form = find(h.render(), (n) => n.type === "form")[0];
-    await form.props.onSubmit({ preventDefault() {}, persist() {} });
-    await tick();
-    const tree = h.render();
+    const tree = await h.submitForm();
     const links = find(tree, (n) => n.type === "a" && n.props.href?.startsWith("#")).map((a) => [a.props.href, textOf(a)]);
     const hrefs = links.map(([href]) => href);
     assert.ok(hrefs.includes(target), JSON.stringify(links));
-    assert.equal(links.find(([href]) => href === target)[1], servicesRequiredMessage);
+    assert.equal(links.find(([href]) => href === target)[1], `Animal 1: ${servicesRequiredMessage}`);
     assert.ok(hrefs.indexOf(target) < hrefs.indexOf("#help-summary"));
-    assert.ok(hrefs.indexOf("#species") < 0 || hrefs.indexOf("#species") < hrefs.indexOf(target));
-    const fieldset = find(tree, (n) => n.type === "fieldset" && /services-hint/.test(n.props["aria-describedby"] ?? ""))[0];
-    assert.equal(fieldset.props["aria-describedby"], "services-hint services-error");
-    // FieldError is a component element: its message is a prop, rendered as #services-error.
-    assert.equal(find(fieldset, (n) => n.props?.id === "services" && "message" in n.props)[0].props.message, servicesRequiredMessage);
+    assert.ok(hrefs.indexOf("#animal-1-species") < 0 || hrefs.indexOf("#animal-1-species") < hrefs.indexOf(target));
+    const fieldset = find(tree, (n) => n.type === "fieldset" && /animal-1-services-hint/.test(n.props["aria-describedby"] ?? ""))[0];
+    assert.equal(fieldset.props["aria-describedby"], "animal-1-services-hint animal-1-services-error");
+    // FieldError is a component element: its message is a prop, rendered as #animal-1-services-error.
+    assert.equal(find(fieldset, (n) => n.props?.id === "animal-1-services" && "message" in n.props)[0].props.message, servicesRequiredMessage);
   });
 }
 
@@ -327,7 +298,7 @@ test("service tiles are 44px targets in one column on mobile; “Not sure” spa
   const h = await formHarness({ serviceOptions: options });
   await changeSpecies(h, "dog");
   const tree = h.render();
-  const tiles = find(tree, (n) => n.type === "label" && find(n, (c) => /^service-/.test(c.props?.id ?? "")).length);
+  const tiles = find(tree, (n) => n.type === "label" && find(n, (c) => /^animal-1-service-/.test(c.props?.id ?? "")).length);
   assert.equal(tiles.length, 5);
   for (const tile of tiles) assert.match(tile.props.className, /\bmin-h-11\b/);
   assert.match(tiles.at(-1).props.className, /\bsm:col-span-2\b/);
@@ -339,10 +310,10 @@ test("service tiles are 44px targets in one column on mobile; “Not sure” spa
 test("nothing is pre-ticked, including when rabies is not current", async () => {
   const h = await formHarness({ serviceOptions: options });
   await changeSpecies(h, "dog");
-  h.form.setValue("rabiesStatus", "not_current");
+  h.form.setValue("animals.0.rabiesStatus", "not_current");
   h.render();
-  assert.deepEqual(plain(h.form.control._formValues.serviceIds), []);
-  assert.equal(h.form.control._formValues.serviceAdviceRequested, false);
+  assert.deepEqual(plain(h.form.control._formValues.animals[0].serviceIds), []);
+  assert.equal(h.form.control._formValues.animals[0].serviceAdviceRequested, false);
 });
 
 // --- Option loader --------------------------------------------------------------------------

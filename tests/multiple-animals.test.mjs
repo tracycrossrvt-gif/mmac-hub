@@ -12,7 +12,7 @@ const vaccineClinic = "50000000-0000-0000-0000-000000000103";
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 const schemas = appLoader()("src/features/assistance/validation/getHelpSchema.ts");
-const { getHelpSchema, getHelpV1Schema, getHelpV3Schema, servicesRequiredMessage, otherSpeciesServicesMessage,
+const { getHelpV2Schema, getHelpV1Schema, getHelpSchema, servicesRequiredMessage, otherSpeciesServicesMessage,
   animalCountMessage, animalLimitMessage, maxAnimals } = schemas;
 const { getHelpSubmissionSchema } = appLoader()("src/features/assistance/validation/getHelpSubmissionSchema.ts");
 const attempts = appLoader()("src/features/assistance/lib/publicSubmissionAttempt.ts");
@@ -55,9 +55,9 @@ const issuesOf = (result) => result.success ? [] : result.error.issues.map((issu
 
 test("v3 accepts one to three animals and canonicalizes each one", () => {
   for (const count of [1, 2, 3]) {
-    assert.equal(getHelpV3Schema.safeParse(v3Input(threeAnimals().slice(0, count))).success, true, `${count} animals`);
+    assert.equal(getHelpSchema.safeParse(v3Input(threeAnimals().slice(0, count))).success, true, `${count} animals`);
   }
-  const parsed = getHelpV3Schema.parse(v3Input(threeAnimals()));
+  const parsed = getHelpSchema.parse(v3Input(threeAnimals()));
   assert.equal(parsed.firstName, "Jamie");
   assert.deepEqual(parsed.animals.map((a) => a.animalName), ["Roscoe", "Pepper", undefined]);
   assert.deepEqual(parsed.animals[1].serviceIds, [surgery, vaccineClinic]);
@@ -66,9 +66,9 @@ test("v3 accepts one to three animals and canonicalizes each one", () => {
 });
 
 test("v3 rejects zero animals, four animals and a missing list", () => {
-  assert.deepEqual(issuesOf(getHelpV3Schema.safeParse(v3Input([]))), [`animals: ${animalCountMessage}`]);
-  assert.deepEqual(issuesOf(getHelpV3Schema.safeParse(v3Input([...threeAnimals(), animal()]))), [`animals: ${animalLimitMessage}`]);
-  assert.deepEqual(issuesOf(getHelpV3Schema.safeParse(shared())), [`animals: ${animalCountMessage}`]);
+  assert.deepEqual(issuesOf(getHelpSchema.safeParse(v3Input([]))), [`animals: ${animalCountMessage}`]);
+  assert.deepEqual(issuesOf(getHelpSchema.safeParse(v3Input([...threeAnimals(), animal()]))), [`animals: ${animalLimitMessage}`]);
+  assert.deepEqual(issuesOf(getHelpSchema.safeParse(shared())), [`animals: ${animalCountMessage}`]);
   assert.equal(animalLimitMessage, "You can add up to 3 animals.");
 });
 
@@ -76,18 +76,18 @@ test("per-animal rules report on the animal that broke them", () => {
   const animals = threeAnimals();
   animals[1] = animal({ species: "cat", sex: "female", alteredStatus: "unaltered", lastHeatCycleNotes: " " });
   animals[2] = animal({ species: "other", serviceIds: [surgery] });
-  assert.deepEqual(issuesOf(getHelpV3Schema.safeParse(v3Input(animals))), [
+  assert.deepEqual(issuesOf(getHelpSchema.safeParse(v3Input(animals))), [
     "animals.1.lastHeatCycleNotes: Please enter the last heat cycle or \"Unknown.\"",
     `animals.2.serviceIds: ${otherSpeciesServicesMessage}`,
   ]);
   animals[2] = animal({ serviceIds: [], serviceAdviceRequested: false });
-  assert.deepEqual(issuesOf(getHelpV3Schema.safeParse(v3Input([animal(), animals[2]]))), [`animals.1.serviceIds: ${servicesRequiredMessage}`]);
+  assert.deepEqual(issuesOf(getHelpSchema.safeParse(v3Input([animal(), animals[2]]))), [`animals.1.serviceIds: ${servicesRequiredMessage}`]);
 });
 
 test("every problem is reported in one pass, and rules only read fields that passed", () => {
   // Animal 0: bad species, so its species rule is skipped; animal 1 still gets its
   // cross-field rule even though another animal and a shared field failed.
-  const result = getHelpV3Schema.safeParse(v3Input([
+  const result = getHelpSchema.safeParse(v3Input([
     animal({ species: "", serviceIds: [surgery] }),
     animal({ serviceIds: [], serviceAdviceRequested: false }),
   ], { firstName: "", phone: "", email: "" }));
@@ -100,11 +100,11 @@ test("every problem is reported in one pass, and rules only read fields that pas
 });
 
 test("v2 and v3 data can never be read as each other", () => {
-  assert.equal(getHelpSchema.safeParse(v2Input()).success, true);
-  assert.equal(getHelpV3Schema.safeParse(v2Input()).success, false);
-  assert.equal(getHelpV3Schema.safeParse({ ...v3Input(), species: "dog" }).success, false, "flat animal key refused");
-  assert.equal(getHelpV3Schema.safeParse({ ...v3Input(), serviceIds: [] }).success, false, "flat service key refused");
-  assert.equal(getHelpSchema.safeParse(v3Input()).success, false);
+  assert.equal(getHelpV2Schema.safeParse(v2Input()).success, true);
+  assert.equal(getHelpSchema.safeParse(v2Input()).success, false);
+  assert.equal(getHelpSchema.safeParse({ ...v3Input(), species: "dog" }).success, false, "flat animal key refused");
+  assert.equal(getHelpSchema.safeParse({ ...v3Input(), serviceIds: [] }).success, false, "flat service key refused");
+  assert.equal(getHelpV2Schema.safeParse(v3Input()).success, false);
   assert.equal(getHelpV1Schema.safeParse(v3Input()).success, false);
 });
 
@@ -217,10 +217,15 @@ const saveRaw = (s, submission, state = "pending") =>
   s.setItem(attempts.submissionStorageKey, JSON.stringify({ version: 1, state, submission }));
 const v3Submission = () => getHelpSubmissionSchema.parse({ submissionId, contractVersion: 3, data: v3Input(threeAnimals()) });
 
-test("the form still creates v2 attempts until MMAC-17", () => {
+test("the form creates v3 attempts (MMAC-17) and refuses flat v2 data", () => {
   const s = memoryStorage();
-  attempts.beginSubmissionAttempt(s, getHelpSchema.parse(v2Input()), () => submissionId);
-  assert.equal(JSON.parse(s.getItem(attempts.submissionStorageKey)).submission.contractVersion, 2);
+  const pending = attempts.beginSubmissionAttempt(s, getHelpSchema.parse(v3Input(threeAnimals())), () => submissionId);
+  assert.equal(pending.submission.contractVersion, 3);
+  assert.equal(JSON.parse(s.getItem(attempts.submissionStorageKey)).submission.contractVersion, 3);
+  assert.equal(JSON.parse(s.getItem(attempts.submissionStorageKey)).submission.data.animals.length, 3);
+  const other = memoryStorage();
+  assert.throws(() => attempts.beginSubmissionAttempt(other, getHelpV2Schema.parse(v2Input()), () => submissionId));
+  assert.equal(other.getItem(attempts.submissionStorageKey), null);
 });
 
 for (const state of ["pending", "conflict"]) {
@@ -254,7 +259,7 @@ test("a saved v3 attempt retries end to end exactly as saved", async () => {
 test("saved v1 and v2 attempts still restore and retry as their own contract", async () => {
   const v1Data = v1Input();
   for (const [submission, version] of [
-    [{ submissionId, contractVersion: 2, data: getHelpSchema.parse(v2Input()) }, 2],
+    [{ submissionId, contractVersion: 2, data: getHelpV2Schema.parse(v2Input()) }, 2],
     [{ submissionId, data: getHelpV1Schema.parse(v1Data) }, 1],
   ]) {
     const s = memoryStorage();
@@ -287,7 +292,7 @@ for (const [label, tamper] of [
 
 test("toFormValues shows a v2 snapshot as one animal", () => {
   const submission = attempts.readSubmissionAttempt((() => {
-    const s = memoryStorage(); saveRaw(s, { submissionId, contractVersion: 2, data: getHelpSchema.parse(v2Input()) }); return s;
+    const s = memoryStorage(); saveRaw(s, { submissionId, contractVersion: 2, data: getHelpV2Schema.parse(v2Input()) }); return s;
   })()).submission;
   const values = attempts.toFormValues(submission);
   assert.equal(values.firstName, "Jamie");
@@ -302,7 +307,7 @@ test("toFormValues shows a v2 snapshot as one animal", () => {
   values.availableDays.push("sunday");
   assert.deepEqual(plain(submission.data.serviceIds), [surgery]);
   assert.deepEqual(plain(submission.data.availableDays), ["monday", "friday"]);
-  assert.equal(getHelpV3Schema.safeParse(attempts.toFormValues(submission)).success, true);
+  assert.equal(getHelpSchema.safeParse(attempts.toFormValues(submission)).success, true);
 });
 
 test("toFormValues shows a v1 snapshot as one animal with no services", () => {

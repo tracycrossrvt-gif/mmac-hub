@@ -104,8 +104,9 @@ const serviceIds = z.array(z.guid(serviceListMessage), serviceListMessage)
   // Canonical order makes saved snapshots and RPC arguments deterministic.
   .transform((ids) => ids.map((id) => id.toLowerCase()).sort());
 
-// v2 (current): the public form, including requested services.
-export const getHelpSchema = z
+// v2 (frozen): one animal with requested services (Slice 2a). Kept so attempts saved
+// in a browser before Slice 2b can still be retried exactly as saved.
+export const getHelpV2Schema = z
   .object({
     ...baseFields,
     serviceIds,
@@ -138,8 +139,8 @@ export const getHelpV1Schema = z
   .refine(hasContact, contactRule)
   .refine(hasHeatCycleAnswer, heatCycleRule);
 
-// v3 (Slice 2b): up to three animals per request. Until the form switches to v3
-// (MMAC-17), getHelpSchema stays the v2 form schema; see docs/slice2b-multiple-animals.md §2.7.
+// v3 (current, Slice 2b): the public form, up to three animals per request
+// (docs/slice2b-multiple-animals.md §2.7).
 const {
   animalName, species, sex, alteredStatus, age, breed, colorDescription, lastHeatCycleNotes,
   rabiesStatus, preventionUseStatus, preventionProduct, medicalConcerns, ...sharedFields
@@ -180,7 +181,7 @@ const noTopLevelAnimalFields = Object.fromEntries(
   [...Object.keys(animalFields), "serviceIds", "serviceAdviceRequested"].map((key) => [key, z.never().optional()]),
 ) as Record<keyof typeof animalFields | "serviceIds" | "serviceAdviceRequested", z.ZodOptional<z.ZodNever>>;
 
-export const getHelpV3Schema = z
+export const getHelpSchema = z
   .object({
     ...sharedFields,
     ...noTopLevelAnimalFields,
@@ -190,7 +191,7 @@ export const getHelpV3Schema = z
 
 export type GetHelpFormInput = z.input<typeof getHelpSchema>;
 export type GetHelpFormData = z.output<typeof getHelpSchema>;
-export type GetHelpV1Data = z.output<typeof getHelpV1Schema>;
-export type GetHelpV3Input = z.input<typeof getHelpV3Schema>;
-export type GetHelpV3Data = z.output<typeof getHelpV3Schema>;
+export type AnimalFormInput = z.input<typeof animalSchema>;
 export type AnimalData = z.output<typeof animalSchema>;
+export type GetHelpV2Data = z.output<typeof getHelpV2Schema>;
+export type GetHelpV1Data = z.output<typeof getHelpV1Schema>;
