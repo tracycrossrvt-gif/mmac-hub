@@ -91,7 +91,7 @@ for (const broad of [false, true]) {
     for (const file of migrations.filter((f) => f > prerequisite)) await db.exec(sql(file));
     await db.exec(sql(prerequisite));
     for (const file of ["public_submission_privileges.sql", "public_submission_idempotency.sql",
-      "public_submission_services.sql",
+      "public_submission_services.sql", "public_submission_animals.sql",
       "assistance_request_events.sql", "assistance_request_status.sql", "unit4_privileges.sql"]) {
       await db.exec(fs.readFileSync("supabase/tests/" + file, "utf8"));
     }
@@ -234,7 +234,7 @@ for (const broad of [false, true]) {
     assert.deepEqual((await db.query("select slug from public.services where is_public_request_option order by sort_order")).rows.map((r) => r.slug),
       ["surgery", "medical-care", "vaccine-clinic"]);
     assert.equal((await db.query("select count(*)::int n from public.services where not is_public_request_option")).rows[0].n, 8);
-    for (const file of ["public_submission_idempotency.sql", "public_submission_services.sql"]) {
+    for (const file of ["public_submission_idempotency.sql", "public_submission_services.sql", "public_submission_animals.sql"]) {
       await db.exec(fs.readFileSync("supabase/tests/" + file, "utf8"));
     }
     // A v2 request with seeded data, read back the way the admin detail page does.
@@ -248,5 +248,117 @@ for (const broad of [false, true]) {
       order by s.sort_order`)).rows;
     await db.exec("reset role");
     assert.deepEqual(rows, [{ name: "Surgery", service_advice_requested: true }, { name: "Vaccine clinic", service_advice_requested: true }]);
+  });
+}
+
+// Slice 2b (MMAC-35): 20261212000000_submit_multiple_animals.sql and its prepared down migration.
+const slice2b = "20261212000000_submit_multiple_animals.sql";
+const slice2bDown = fs.readFileSync("supabase/rollback/20261212000000_down_submit_multiple_animals.sql", "utf8");
+const signature2a = "public.submit_public_assistance_request(uuid,text,text,text,text,text,text,text,text,numeric,text,text,text,numeric,text,text,text,text,text,text,text,text[],smallint,uuid[],boolean)";
+const signature2b = signature2a.replace("boolean)", "boolean,jsonb)");
+const v2Call = (key, help = "Fictional pre-2b request") => `select assistance_request_id::text id from public.submit_public_assistance_request('${key}'::uuid,
+  'Fictional','Before2b','555-0110','','Pre-2b dog','dog','female','unaltered',3,'','',
+  '${help}',null,'','','current','using','','','Unknown',array['tuesday'],
+  2::smallint, array['50000000-0000-0000-0000-000000000102']::uuid[], true)`;
+const v3Call = (key, animals) => `select assistance_request_id::text id from public.submit_public_assistance_request(
+  p_submission_id => '${key}'::uuid, p_first_name => 'Fictional', p_last_name => 'After2b', p_phone => '555-0111',
+  p_email => '', p_animal_name => null, p_species => null, p_sex => null, p_altered_status => null, p_age_years => null,
+  p_breed => null, p_color_description => null, p_help_summary => 'Fictional post-2b request',
+  p_stated_contribution_amount => null, p_transportation_notes => '', p_additional_information => '',
+  p_rabies_status => null, p_prevention_use_status => null, p_prevention_product => null, p_medical_concerns => null,
+  p_last_heat_cycle_notes => null, p_available_days => array[]::text[], p_contract_version => 3::smallint,
+  p_animals => '${JSON.stringify(animals)}'::jsonb)`;
+const v3Animal = (name, species = "cat") => ({ name, species, sex: "male", altered_status: "altered", age_years: 1,
+  breed: null, color_description: null, rabies_status: "unknown", prevention_use_status: "unknown",
+  prevention_product: null, medical_concerns: null, last_heat_cycle_notes: null, service_ids: [], service_advice_requested: true });
+const receiptsOf = async (db) => (await db.query(`select submission_id::text, assistance_request_id::text, payload_hash, contract_version
+  from public.public_assistance_submission_receipts order by submission_id`)).rows;
+
+// Chain through Slice 2a, then write a v1 and a v2 request (with receipts) the way
+// the deployed apps did, before the Slice 2b migration exists.
+async function databaseWithV1AndV2(t, broad) {
+  const db = await chainThrough(t, slice2a, broad);
+  await db.exec("set role service_role");
+  const [{ id: v1 }] = (await db.query(v1Call("7d3c8a5e-0b1f-4a8e-9c2d-000000002b01"))).rows;
+  const [{ id: v2 }] = (await db.query(v2Call("7d3c8a5e-0b1f-4a8e-9c2d-000000002b02"))).rows;
+  await db.exec("reset role");
+  return { db, v1, v2 };
+}
+
+for (const broad of [false, true]) {
+  test(`v1 and v2 requests and receipts survive Slice 2b and still replay (${broad ? "broad" : "restrictive"} defaults)`, options, async (t) => {
+    const { db, v1, v2 } = await databaseWithV1AndV2(t, broad);
+    t.diagnostic((await db.query("select version() as engine")).rows[0].engine);
+    const receipts = await receiptsOf(db);
+    await db.exec(sql(slice2b));
+    // Backfill: each existing request animal is first in its request.
+    assert.deepEqual((await db.query(`select assistance_request_id::text id, sort_order from public.request_animals
+      order by assistance_request_id`)).rows, [{ id: v1, sort_order: 1 }, { id: v2, sort_order: 1 }].sort((a, b) => a.id.localeCompare(b.id)));
+    await db.exec("set role service_role");
+    // The same saved attempts, retried after the deploy, replay their original receipts.
+    assert.equal((await db.query(v1Call("7d3c8a5e-0b1f-4a8e-9c2d-000000002b01"))).rows[0].id, v1);
+    assert.equal((await db.query(v2Call("7d3c8a5e-0b1f-4a8e-9c2d-000000002b02"))).rows[0].id, v2);
+    await assert.rejects(db.query(v2Call("7d3c8a5e-0b1f-4a8e-9c2d-000000002b02", "Different fictional help")), (e) => e.code === "PT409");
+    await db.exec("reset role");
+    assert.deepEqual(await receiptsOf(db), receipts);
+    assert.equal((await db.query("select count(*)::int n from public.assistance_requests")).rows[0].n, 2);
+    for (const file of ["public_submission_idempotency.sql", "public_submission_services.sql", "public_submission_animals.sql"]) {
+      await db.exec(fs.readFileSync("supabase/tests/" + file, "utf8"));
+    }
+  });
+}
+
+test("Slice 2b fails closed on an unexpected submission overload", options, async (t) => {
+  const db = await chainThrough(t, slice2a);
+  await db.exec("create function public.submit_public_assistance_request(p text) returns void language sql as 'select null'");
+  await assert.rejects(db.exec(sql(slice2b)), (e) => e.code === "P0001" && /Unexpected submission overload/.test(e.message));
+  await db.exec("rollback");
+  // Rolled back: the 2a function and the stray overload remain; no new column.
+  assert.equal((await db.query("select count(*)::int n from pg_proc where proname='submit_public_assistance_request'")).rows[0].n, 2);
+  assert.equal((await db.query(`select to_regprocedure('${signature2a}') is not null ok`)).rows[0].ok, true);
+  assert.equal((await db.query("select exists(select 1 from pg_attribute where attrelid='public.request_animals'::regclass and attname='sort_order') found")).rows[0].found, false);
+});
+
+for (const broad of [false, true]) {
+  test(`down migration restores Slice 2a on a database with v1/v2 receipts only (${broad ? "broad" : "restrictive"} defaults)`, options, async (t) => {
+    const { db, v1, v2 } = await databaseWithV1AndV2(t, broad);
+    await db.exec(sql(slice2b));
+    const receipts = await receiptsOf(db);
+    await db.exec(slice2bDown);
+    assert.equal((await db.query(`select to_regprocedure('${signature2a}') is not null ok`)).rows[0].ok, true);
+    assert.equal((await db.query(`select to_regprocedure('${signature2b}') is null ok`)).rows[0].ok, true);
+    assert.equal((await db.query("select count(*)::int n from pg_proc where proname='submit_public_assistance_request'")).rows[0].n, 1);
+    assert.equal((await db.query("select exists(select 1 from pg_attribute where attrelid='public.request_animals'::regclass and attname='sort_order' and not attisdropped) found")).rows[0].found, false);
+    assert.equal((await db.query(`select has_function_privilege('anon','${signature2a}','EXECUTE') a, has_function_privilege('service_role','${signature2a}','EXECUTE') s`)).rows[0].a, false);
+    // Receipts constraint is back to v1/v2 only.
+    await assert.rejects(db.query(`insert into public.public_assistance_submission_receipts (submission_id, assistance_request_id, payload_hash, contract_version)
+      values (gen_random_uuid(), '${v1}', '\\x00', 3)`), (e) => e.code === "23514");
+    await db.exec("set role service_role");
+    assert.equal((await db.query(v1Call("7d3c8a5e-0b1f-4a8e-9c2d-000000002b01"))).rows[0].id, v1);
+    assert.equal((await db.query(v2Call("7d3c8a5e-0b1f-4a8e-9c2d-000000002b02"))).rows[0].id, v2);
+    await db.exec("reset role");
+    assert.deepEqual(await receiptsOf(db), receipts);
+    await db.exec(fs.readFileSync("supabase/tests/public_submission_idempotency.sql", "utf8"));
+  });
+}
+
+for (const blocker of ["a v3 receipt", "a request with two animals"]) {
+  test(`down migration stops when ${blocker} exists`, options, async (t) => {
+    const { db } = await databaseWithV1AndV2(t, false);
+    await db.exec(sql(slice2b));
+    await db.exec("set role service_role");
+    await db.query(v3Call("7d3c8a5e-0b1f-4a8e-9c2d-000000002b03",
+      blocker === "a v3 receipt" ? [v3Animal("Solo cat")] : [v3Animal("First cat"), v3Animal("Second cat")]));
+    await db.exec("reset role");
+    if (blocker !== "a v3 receipt") {
+      // Isolate the animal-count guard: relabel the receipt so only that guard can fire.
+      await db.exec("alter table public.public_assistance_submission_receipts drop constraint public_submission_receipts_contract_version_check");
+      await db.exec("update public.public_assistance_submission_receipts set contract_version = 2 where contract_version = 3");
+      await db.exec("alter table public.public_assistance_submission_receipts add constraint public_submission_receipts_contract_version_check check (contract_version in (1, 2, 3))");
+    }
+    await assert.rejects(db.exec(slice2bDown), (e) => e.code === "P0001"
+      && (blocker === "a v3 receipt" ? /Contract v3 receipts exist/ : /more than one animal/).test(e.message));
+    await db.exec("rollback");
+    assert.equal((await db.query(`select to_regprocedure('${signature2b}') is not null ok`)).rows[0].ok, true);
   });
 }

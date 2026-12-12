@@ -2,11 +2,11 @@
 
 This is the single source of truth for where the project stands. Humans and coding agents read it at the start of every session and update it at the end of every step.
 
-**Current step:** Slice 2b design doc (MMAC-34)
+**Current step:** Slice 2b save (MMAC-35)
 **Next step:** Pre-pilot task (Phase 4.5): distinguish auth service errors from "not signed in"
 **Live demo:** https://mmac-hub.vercel.app (portfolio demo, test data only). Deployed from `main` 2026-11-08; now includes Slice 2a (requested services).
 **Launch target:** live portfolio demo by Sunday 2026-11-08 evening. Shared with MMAC and employers; test data only.
-**Active branch:** `MMAC-34-slice2b-design` (work on short-lived branches, merged by pull request)
+**Active branch:** `MMAC-35-save-multiple-animals` (work on short-lived branches, merged by pull request)
 **Last updated:** 2026-12-12
 
 ---
@@ -166,8 +166,11 @@ Step 3 of the Get Help workflow ("Request Services") for a single animal, using 
   - **Merge order: apply the migration to the dev DB (step 3) BEFORE merging to main.** The new code asks for columns and function inputs that only exist after the migration. Merging first breaks the live admin detail page and public submissions.
 - [ ] **Slice 2b — Multiple animals per request** ← current
   - 2026-12-06: Sprint 2 planned in Jira. Slice 2b split into design doc (MMAC-34), save (MMAC-35), form (MMAC-17) and admin view (MMAC-36); MMAC-32 secondary. Default: up to 3 animals per request, pending MMAC review. New go-live tracking: MMAC-37 open product decisions, MMAC-38 register of defaults awaiting MMAC review, MMAC-39 post-go-live support plan.
-  - [ ] **MMAC-34** Design doc: docs/slice2b-multiple-animals.md (outline draft 2026-12-09; full design 2026-12-12, awaiting Tracy's review; defaults D1–D10 pending MMAC review)
+  - [x] **MMAC-34** Design doc: docs/slice2b-multiple-animals.md (full design 2026-12-12; merged via PR #10; defaults D1–D10 pending MMAC review)
   - [ ] **MMAC-35** Save: migration, contract v3, SQL + Node tests. Apply the migration to the dev DB before merging to `main`.
+    - 2026-12-12: code and tests done on `MMAC-35-save-multiple-animals` (not merged). Migration 20261212000000; down migration prepared in `supabase/rollback/` (not applied). Node 361/361 with PGlite; PGlite rehearsal 31/31 on 0.3.14 (PG 17.5) and 0.5.8 (PG 18.3); tsc, lint, build clean.
+    - Done 2026-12-12: migration 20261212000000 applied to the dev project (`ejvhnioxqsorqxgdvkix`): backup outside the repo, dry run, db push. Verified: 26 migrations recorded; one submit function with the new `p_animals` signature; EXECUTE only for service_role; receipts check allows (1, 2, 3); `sort_order` present, 9 rows, no nulls; `public_submission_animals.sql` passed and rolled back. NOTICE: existing SELECT covers `request_animals.sort_order`. Live demo still works on the deployed v2 code (fictional request submitted and checked in admin).
+    - Next: PR review, then merge to `main` (Vercel deploys). The migration is already on the dev DB, so merging is safe.
   - [ ] **MMAC-36** Admin view: every animal in entered order; animal count on the request list
   - [ ] **MMAC-17** Form: add/remove up to 3 animals, per-animal prescreen and services
 
@@ -202,3 +205,6 @@ Things noticed during a step but out of scope. Triage these between steps.
 - Public free-text fields (help summary, medical concerns, notes) have no maximum length in Zod or the database. Slice 2b triples the per-animal text per request; consider sensible caps. Found in MMAC-34.
 - The admin request list joins `request_animals!inner`, so a request with no animals would not appear at all. Not reachable from the public form; matters once staff can create or edit requests. Found in MMAC-34.
 - Optional: a fictional three-animal request in `seed.sql` for local demos of Slice 2b. Found in MMAC-34.
+- Slice 2a's design (§4.8) promised a prepared down migration, but none was committed. Slice 2b's down migration restores the 2a function, so 2a's own rollback is still missing. Found in MMAC-35.
+- `supabase/rollback/` is a new folder for prepared down migrations (kept out of `supabase/migrations` so `db push` never runs them). Mention it in the README or a contributing note. Found in MMAC-35.
+- `GetHelpForm.tsx` restores a saved attempt with `reset(saved.submission.data)`. That still type-checks now that the data can be v3, so nothing will flag it; MMAC-17 must switch it to `toFormValues`. Found in MMAC-35.

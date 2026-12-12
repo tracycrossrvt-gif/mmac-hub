@@ -138,6 +138,59 @@ export const getHelpV1Schema = z
   .refine(hasContact, contactRule)
   .refine(hasHeatCycleAnswer, heatCycleRule);
 
+// v3 (Slice 2b): up to three animals per request. Until the form switches to v3
+// (MMAC-17), getHelpSchema stays the v2 form schema; see docs/slice2b-multiple-animals.md §2.7.
+const {
+  animalName, species, sex, alteredStatus, age, breed, colorDescription, lastHeatCycleNotes,
+  rabiesStatus, preventionUseStatus, preventionProduct, medicalConcerns, ...sharedFields
+} = baseFields;
+const animalFields = {
+  animalName, species, sex, alteredStatus, age, breed, colorDescription, lastHeatCycleNotes,
+  rabiesStatus, preventionUseStatus, preventionProduct, medicalConcerns,
+};
+
+export const maxAnimals = 3;
+export const animalCountMessage = "Add at least one animal.";
+export const animalLimitMessage = "You can add up to 3 animals.";
+
+// One animal. Rules run per animal, and their issue paths are relative to it
+// (["animals", i, field] in the final error). fieldsPassed works unchanged here:
+// inside an array item, Zod hands the rule only that item's issues.
+export const animalSchema = z
+  .object({
+    ...animalFields,
+    serviceIds,
+    serviceAdviceRequested: z.boolean(),
+  })
+  .refine(hasHeatCycleAnswer, heatCycleRule)
+  .refine((data) => data.serviceIds.length > 0 || data.serviceAdviceRequested, {
+    message: servicesRequiredMessage,
+    path: ["serviceIds"],
+    when: fieldsPassed("serviceIds", "serviceAdviceRequested"),
+  })
+  .refine((data) => data.species !== "other" || data.serviceIds.length === 0, {
+    message: otherSpeciesServicesMessage,
+    path: ["serviceIds"],
+    when: fieldsPassed("species", "serviceIds"),
+  });
+
+// Per-animal keys at the top level are refused rather than stripped, so v2 data
+// can never be relabelled v3.
+const noTopLevelAnimalFields = Object.fromEntries(
+  [...Object.keys(animalFields), "serviceIds", "serviceAdviceRequested"].map((key) => [key, z.never().optional()]),
+) as Record<keyof typeof animalFields | "serviceIds" | "serviceAdviceRequested", z.ZodOptional<z.ZodNever>>;
+
+export const getHelpV3Schema = z
+  .object({
+    ...sharedFields,
+    ...noTopLevelAnimalFields,
+    animals: z.array(animalSchema, animalCountMessage).min(1, animalCountMessage).max(maxAnimals, animalLimitMessage),
+  })
+  .refine(hasContact, contactRule);
+
 export type GetHelpFormInput = z.input<typeof getHelpSchema>;
 export type GetHelpFormData = z.output<typeof getHelpSchema>;
 export type GetHelpV1Data = z.output<typeof getHelpV1Schema>;
+export type GetHelpV3Input = z.input<typeof getHelpV3Schema>;
+export type GetHelpV3Data = z.output<typeof getHelpV3Schema>;
+export type AnimalData = z.output<typeof animalSchema>;

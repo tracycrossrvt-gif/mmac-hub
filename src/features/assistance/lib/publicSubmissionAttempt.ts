@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { getHelpSubmissionSchema, type GetHelpSubmission } from "../validation/getHelpSubmissionSchema";
-import type { GetHelpFormData } from "../validation/getHelpSchema";
+import type { GetHelpFormData, GetHelpV3Input } from "../validation/getHelpSchema";
 
 // The record format is unchanged (version 1). The submission inside carries its
-// own contract: v2 (with services) for new attempts, or v1 for an attempt saved
-// before Slice 2a, which must still restore and retry exactly as saved.
+// own contract: v2 (with services) for new attempts until the form switches to v3
+// (MMAC-17), v3 (multiple animals) after that, or v1 for an attempt saved before
+// Slice 2a. Every saved contract must still restore and retry exactly as saved.
 
 export const submissionStorageKey = "mmac.public-assistance-attempt.v1";
 // Non-sensitive marker survives emergency snapshot removal. A reload must not
@@ -21,12 +22,52 @@ type AttemptStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 function freezeAttempt(attempt: PublicSubmissionAttempt): PublicSubmissionAttempt {
   if (attempt.state !== "complete") {
-    if (attempt.submission.data.availableDays) Object.freeze(attempt.submission.data.availableDays);
-    if (attempt.submission.data.serviceIds) Object.freeze(attempt.submission.data.serviceIds);
-    Object.freeze(attempt.submission.data);
+    const data = attempt.submission.data;
+    if (data.availableDays) Object.freeze(data.availableDays);
+    if ("animals" in data) {
+      for (const animal of data.animals) {
+        Object.freeze(animal.serviceIds);
+        Object.freeze(animal);
+      }
+      Object.freeze(data.animals);
+    } else if (data.serviceIds) {
+      Object.freeze(data.serviceIds);
+    }
+    Object.freeze(data);
     Object.freeze(attempt.submission);
   }
   return Object.freeze(attempt);
+}
+
+// For DISPLAY of a restored attempt in the v3 (multi-animal) form only: a v1/v2
+// snapshot is flat, so it becomes one animal. Retry must always send
+// attempt.submission as saved, never these values. Returns fresh copies, so the
+// frozen snapshot is never handed to the form library.
+export function toFormValues(submission: GetHelpSubmission): GetHelpV3Input {
+  if ("contractVersion" in submission && submission.contractVersion === 3) {
+    const { animals, availableDays, ...shared } = submission.data;
+    return {
+      ...shared,
+      ...(availableDays ? { availableDays: [...availableDays] } : {}),
+      animals: animals.map((animal) => ({ ...animal, serviceIds: [...animal.serviceIds] })),
+    };
+  }
+  const {
+    animalName, species, sex, alteredStatus, age, breed, colorDescription, lastHeatCycleNotes,
+    rabiesStatus, preventionUseStatus, preventionProduct, medicalConcerns,
+    serviceIds, serviceAdviceRequested, availableDays, ...shared
+  } = submission.data;
+  return {
+    ...shared,
+    ...(availableDays ? { availableDays: [...availableDays] } : {}),
+    animals: [{
+      animalName, species, sex, alteredStatus, age, breed, colorDescription, lastHeatCycleNotes,
+      rabiesStatus, preventionUseStatus, preventionProduct, medicalConcerns,
+      // A v1 attempt predates requested services.
+      serviceIds: serviceIds ? [...serviceIds] : [],
+      serviceAdviceRequested: serviceAdviceRequested ?? false,
+    }],
+  };
 }
 
 export function readSubmissionAttempt(storage: AttemptStorage): PublicSubmissionAttempt | null {
