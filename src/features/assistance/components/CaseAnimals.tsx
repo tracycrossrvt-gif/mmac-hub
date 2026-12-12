@@ -1,14 +1,16 @@
 import type { RequestDetail } from "../server/getRequestDetail";
 import { CaseField } from "./CaseSummary";
 import { adviceRequestedText, dateOnly, displayCode, displayValue } from "./caseDisplay";
+import { unnamedAnimal } from "./animalOrder";
 
 export function CaseAnimals({ animals }: { animals: RequestDetail["request_animals"] }) {
   return <section aria-labelledby="animal-information">
     <h2 id="animal-information" className="text-xl font-semibold">Animal information</h2>
     {animals.length === 0 && <p className="mt-4">No animals recorded.</p>}
-    <div className="mt-4 space-y-5">{animals.map(({ id, animal, prescreens: health, request_animal_services: services, service_advice_requested: adviceRequested, outcome, outcome_notes }) =>
+    <div className="mt-4 space-y-5">{animals.map(({ id, animal, prescreens: health, request_animal_services: services, service_advice_requested: adviceRequested, outcome, outcome_notes }, index) =>
       <article key={id} className="rounded-xl border border-slate-300 p-5">
-        <h3 className="text-lg font-semibold">{animal.name || "Unnamed animal"} · {displayCode(animal.species)}</h3>
+        {/* Animals arrive in the applicant's order (getRequestDetail). One animal keeps the original heading. */}
+        <h3 className="text-lg font-semibold">{animals.length > 1 && `Animal ${index + 1} of ${animals.length} · `}{animal.name || unnamedAnimal} · {displayCode(animal.species)}</h3>
         <dl className="mt-4 grid gap-4 sm:grid-cols-3">
           <CaseField label="Sex">{displayCode(animal.sex)}</CaseField>
           <CaseField label="Spay/neuter status">{displayCode(animal.altered_status)}</CaseField>

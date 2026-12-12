@@ -3,6 +3,7 @@ import Link from "next/link";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAdmin } from "@/features/auth/server/requireAdmin";
 import { SignOutButton } from "@/features/auth/components/SignOutButton";
+import { requestAnimalsLine, sortRequestAnimals } from "@/features/assistance/components/animalOrder";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,9 @@ type AssistanceRequestQueueItem = {
     last_name: string;
   };
   request_animals: {
+    id: string;
+    sort_order: number | null;
+    created_at: string;
     animal: {
       name: string | null;
       species: string;
@@ -38,7 +42,10 @@ export default async function RequestsPage() {
       first_name,
       last_name
     ),
-    request_animals!inner (
+    request_animals (
+      id,
+      sort_order,
+      created_at,
       animal:animals!request_animals_animal_id_fkey!inner (
         name,
         species
@@ -86,7 +93,8 @@ export default async function RequestsPage() {
         ) : (
           requests.map((request) => {
             const requester = request.requester;
-const animal = request.request_animals?.[0]?.animal;
+            // Not an inner join: a request with no animals still appears.
+            const animals = sortRequestAnimals(request.request_animals ?? []);
 
             return (
               <article
@@ -102,10 +110,7 @@ const animal = request.request_animals?.[0]?.animal;
 </h2>
 
                     <p className="mt-1">
-                      {animal?.name || "Unnamed animal"}
-                      {animal?.species
-                        ? ` · ${animal.species}`
-                        : ""}
+                      {requestAnimalsLine(animals)}
                     </p>
 
                     <p className="mt-3">
