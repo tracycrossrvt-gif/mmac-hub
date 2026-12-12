@@ -12,14 +12,38 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 import ts from "typescript";
 import { NextRequest, NextResponse } from "next/server.js";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AuthApiError, AuthRetryableFetchError, AuthSessionMissingError, AuthUnknownError } from "@supabase/supabase-js";
 
 const requireModule = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, "..");
 const adminId = randomUUID();
 const otherId = randomUUID();
+// Values that must never reach a log line. Auth errors below carry them in their messages.
+const sensitive = { email: "test-admin@example.com", userId: adminId, token: "eyJTEST.PRIVATE_ACCESS_TOKEN.sig",
+  provider: "PRIVATE_PROVIDER_DETAIL" };
+const detail = `${sensitive.provider} ${sensitive.email} ${sensitive.userId} ${sensitive.token}`;
+// Auth could not answer: each must show the retry page, never login or denied.
+const outages = [
+  ["network failure", () => new AuthRetryableFetchError(detail, 0), "AuthRetryableFetchError 0"],
+  ["503 from Auth", () => new AuthRetryableFetchError(detail, 503), "AuthRetryableFetchError 503"],
+  ["500 API error", () => new AuthApiError(detail, 500, "unexpected_failure"), "AuthApiError 500"],
+  ["429 rate limit", () => new AuthApiError(detail, 429, "over_request_rate_limit"), "AuthApiError 429"],
+  ["unreadable response", () => new AuthUnknownError(detail, new Error(detail)), "AuthUnknownError"],
+  ["unrecognized error object", () => ({ message: detail, status: 400 }), "UnrecognizedError"],
+];
+// Collects console.error lines for the test and checks none carries a sensitive value.
+function captureLogs(t) {
+  const logger = t.mock.method(console, "error", () => {});
+  return () => {
+    const lines = logger.mock.calls.map((call) => call.arguments.map(String).join(" "));
+    for (const line of lines) for (const value of Object.values(sensitive)) assert.equal(line.includes(value), false, line);
+    return lines;
+  };
+}
 
 function harness({ ids = adminId, user = null, verifyError = null, throwVerify = false,
-  signInError = null, signOutError = null, ssrFactory, cookieStore } = {}) {
+  signInError = null, throwSignIn = false, signOutError = null, ssrFactory, cookieStore } = {}) {
   const calls = { privileged: 0, verification: 0, signIn: 0, signOut: [], revalidate: [] };
   const environment = ids === null ? {} : { MMAC_ADMIN_USER_IDS: ids };
   const cache = new Map();
@@ -30,7 +54,11 @@ function harness({ ids = adminId, user = null, verifyError = null, throwVerify =
       if (throwVerify) throw new Error("Verification unavailable");
       return { data: { user }, error: verifyError };
     },
-    signInWithPassword: async () => { calls.signIn++; return { error: signInError }; },
+    signInWithPassword: async () => {
+      calls.signIn++;
+      if (throwSignIn) throw new Error(`fetch failed for ${sensitive.email}`);
+      return { error: signInError };
+    },
     signOut: async (options) => { calls.signOut.push(options); return { error: signOutError }; },
   } };
   const mocks = {
@@ -99,8 +127,13 @@ for (const [name, options, destination] of [
   ["anonymous", {}, "/admin/login"],
   ["non-admin with misleading email/metadata", { user: { id: otherId,
     email: "administrator@example.com", user_metadata: { role: "admin", id: adminId } } }, "/admin/denied"],
-  ["user returned alongside a verification error", { user: { id: adminId }, verifyError: {} }, "/admin/login"],
-  ["verification throws", { throwVerify: true }, "/admin/login"],
+  ["no session", { verifyError: new AuthSessionMissingError() }, "/admin/login"],
+  ["user returned alongside an invalid-token error", { user: { id: adminId },
+    verifyError: new AuthApiError(detail, 403, "bad_jwt") }, "/admin/login"],
+  ["expired session", { verifyError: new AuthApiError(detail, 401, "session_expired") }, "/admin/login"],
+  ["verification throws", { throwVerify: true }, "/admin/unavailable"],
+  ...outages.map(([label, error]) => [`Auth outage (${label}), even with a user`,
+    { user: { id: adminId }, verifyError: error() }, "/admin/unavailable"]),
 ]) {
   test(`${name} cannot invoke Start Review directly`, async () => {
     const h = harness(options);
@@ -145,8 +178,76 @@ function credentials() {
   return form;
 }
 
+for (const [label, error] of [
+  ["wrong email or password", new AuthApiError(detail, 400, "invalid_credentials")],
+  ["unconfirmed email", new AuthApiError(detail, 400, "email_not_confirmed")],
+]) {
+  test(`sign-in with ${label} shows the normal sign-in error, not the retry page, and logs nothing`, async (t) => {
+    const logs = captureLogs(t);
+    const h = harness({ signInError: error });
+    const result = await h.load("src/features/auth/actions/adminAuth.ts").signInAdmin({ message: "" }, credentials());
+    assert.equal(result.message, "Unable to sign in. Check your details and try again.");
+    assert.equal(h.calls.verification, 0);
+    assert.deepEqual(logs(), []);
+  });
+}
+
+for (const [label, error, logged] of outages) {
+  test(`Auth outage during sign-in (${label}) shows the retry page and logs only "${logged}"`, async (t) => {
+    const logs = captureLogs(t);
+    const h = harness({ signInError: error(), user: { id: adminId } });
+    await assert.rejects(h.load("src/features/auth/actions/adminAuth.ts").signInAdmin({ message: "" }, credentials()),
+      { destination: "/admin/unavailable" });
+    assert.equal(h.calls.verification, 0);
+    assert.equal(h.calls.privileged, 0);
+    assert.deepEqual(logs(), [logged]);
+  });
+
+  test(`Auth outage on page access (${label}) logs only "${logged}"`, async (t) => {
+    const logs = captureLogs(t);
+    const h = harness({ user: { id: adminId }, verifyError: error() });
+    await assert.rejects(h.load("src/app/admin/requests/page.tsx").default({}), { destination: "/admin/unavailable" });
+    assert.deepEqual(logs(), [logged]);
+  });
+}
+
+test("sign-in that throws shows the retry page and logs only the error class", async (t) => {
+  const logs = captureLogs(t);
+  const h = harness({ throwSignIn: true });
+  await assert.rejects(h.load("src/features/auth/actions/adminAuth.ts").signInAdmin({ message: "" }, credentials()),
+    { destination: "/admin/unavailable" });
+  assert.deepEqual(logs(), ["Error"]);
+});
+
+test("Auth outage right after a successful password check shows the retry page, not denied", async (t) => {
+  const logs = captureLogs(t);
+  const h = harness({ user: { id: adminId }, verifyError: new AuthRetryableFetchError(detail, 502) });
+  await assert.rejects(h.load("src/features/auth/actions/adminAuth.ts").signInAdmin({ message: "" }, credentials()),
+    { destination: "/admin/unavailable" });
+  assert.equal(h.calls.signIn, 1);
+  assert.equal(h.calls.verification, 1);
+  assert.deepEqual(logs(), ["AuthRetryableFetchError 502"]);
+});
+
+test("verification that throws logs only the error class", async (t) => {
+  const logs = captureLogs(t);
+  const h = harness({ throwVerify: true });
+  assert.equal((await h.load("src/features/auth/server/requireAdmin.ts").getAdminAccess()).reason, "unavailable");
+  assert.deepEqual(logs(), ["Error"]);
+});
+
+test("the retry page shows the plain message and a plain link back to admin", () => {
+  const h = harness();
+  const html = renderToStaticMarkup(h.load("src/app/admin/unavailable/page.tsx").default());
+  assert.match(html, /We can&#x27;t verify access right now./);
+  assert.match(html, /Please try again in a moment./);
+  assert.match(html, /<a [^>]*href="\/admin"[^>]*>Try again<\/a>/);
+  assert.doesNotMatch(html, /<script|http-equiv="refresh"/i, "no automatic retry");
+  assert.doesNotMatch(html, /sign in|denied/i);
+});
+
 test("sign-in returns a generic failure without provider details or submitted credentials", async () => {
-  const h = harness({ signInError: { message: "PRIVATE_PROVIDER_DETAIL" } });
+  const h = harness({ signInError: new AuthApiError("PRIVATE_PROVIDER_DETAIL", 400, "invalid_credentials") });
   const result = await h.load("src/features/auth/actions/adminAuth.ts")
     .signInAdmin({ message: "" }, credentials());
   assert.equal(result.message, "Unable to sign in. Check your details and try again.");

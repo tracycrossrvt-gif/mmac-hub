@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { AuthRetryableFetchError, AuthSessionMissingError } from "@supabase/supabase-js";
 import { appLoader } from "./helpers/load-app.mjs";
 import { caseFixture, eventFixture } from "./fixtures/case.mjs";
 
@@ -57,7 +58,8 @@ for (const [name, options, destination] of [
   ["forged administrator metadata/email", { user: { id: otherId, email: "verified@example.com", user_metadata: { id: adminId, role: "admin" } } }, "/admin/denied"],
   ["missing allowlist", { ids: null }, "/admin/denied"],
   ["malformed allowlist", { ids: `${adminId},bad` }, "/admin/denied"],
-  ["failed identity verification", { verifyError: {} }, "/admin/login"],
+  ["failed identity verification", { verifyError: new AuthSessionMissingError() }, "/admin/login"],
+  ["Auth outage", { verifyError: new AuthRetryableFetchError("PRIVATE_PROVIDER_DETAIL", 503) }, "/admin/unavailable"],
 ]) test(`${name} denied before privileged client creation`, async () => {
   const h = harness(options);
   await assert.rejects(h.action(input()), { destination });
