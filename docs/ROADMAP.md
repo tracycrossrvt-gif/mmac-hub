@@ -2,11 +2,11 @@
 
 This is the single source of truth for where the project stands. Humans and coding agents read it at the start of every session and update it at the end of every step.
 
-**Current step:** Pre-pilot task (Phase 4.5): distinguish auth service errors from "not signed in" (MMAC-32)
-**Next step:** Stephanie demo review and sign-off (Phase 4.5 gate)
+**Current step:** Between sprints. Sprint 2 complete 2026-12-12 (Slice 2b + MMAC-32). Sprint 3 planning on 2026-12-20.
+**Next step:** MMAC-40: outdated page after a deploy can't submit (from the Parking lot), then go-live risks in order: MMAC-27, MMAC-29, MMAC-30, MMAC-37.
 **Live demo:** https://mmac-hub.vercel.app (portfolio demo, test data only). Deployed from `main` 2026-11-08; now includes Slice 2a (requested services).
 **Launch target:** live portfolio demo by Sunday 2026-11-08 evening. Shared with MMAC and employers; test data only.
-**Active branch:** `MMAC-32-auth-service-errors` (work on short-lived branches, merged by pull request)
+**Active branch:** none between sprints (work on short-lived branches, merged by pull request)
 **Last updated:** 2026-12-12
 
 ---
@@ -104,8 +104,9 @@ Gate: Stephanie reviews the portfolio demo and signs off. Do not start until the
 - [x] **MMAC-26** — test-harness bug; app behavior correct. Done 2026-11-28.
   - `node tests/unit3-http.mjs --unit4` got /admin/login instead of /admin/denied when the build had read `.env.local`: the real Supabase URL was inlined, so the harness's mock and session cookie were ignored. The harness now builds its own copy into `.next-test` against the mock.
   - Manual check, 2026-11-28: Tracy signed in locally as a non-admin test user → /admin/denied; then visited /admin/requests directly → /admin/denied. Real-browser non-admin denial verified.
-- [ ] **MMAC-32** Distinguish auth service errors from 'not signed in' in requireAdmin and signInAdmin; log error type only. ← current
+- [x] **MMAC-32** Distinguish auth service errors from 'not signed in' in requireAdmin and signInAdmin; log error type only.
   - 2026-12-12: done on `MMAC-32-auth-service-errors` (not merged). New access reason "unavailable" alongside "unauthenticated" and "forbidden". Auth errors are classified by auth-js type and HTTP status, never message text: no session, or a 4xx answer other than 429 (bad or expired token, wrong email or password) → not signed in; network failure, 5xx/52x, 429, an unreadable response, an unrecognized error or anything thrown → unavailable. Unavailable goes to the new `/admin/unavailable` page ("We can't verify access right now. Please try again in a moment." with a plain "Try again" link to /admin, no automatic retry), from page access, admin actions and sign-in. A wrong email or password still shows the normal sign-in error and doesn't reveal whether the account exists. Logs carry only the error class and status (e.g. "AuthRetryableFetchError 503"). Who is allowed in is unchanged. The HTTP harness now also simulates a 503 from Auth end to end.
+  - Merged to `main` via PR #14 (2026-12-12).
 - [ ] Admin account for Stephanie + 20-minute walkthrough
 - [ ] Go live; portfolio demo stays separate on the dev database
 
@@ -214,5 +215,5 @@ Things noticed during a step but out of scope. Triage these between steps.
 - `supabase/rollback/` is a new folder for prepared down migrations (kept out of `supabase/migrations` so `db push` never runs them). Mention it in the README or a contributing note. Found in MMAC-35.
 - ~~`GetHelpForm.tsx` restores a saved attempt with `reset(saved.submission.data)`. That still type-checks now that the data can be v3, so nothing will flag it; MMAC-17 must switch it to `toFormValues`. Found in MMAC-35.~~ Done in MMAC-17 (2026-12-12): restore uses `toFormValues`; a restored v2 attempt shows one animal (tested).
 - The session-refresh proxy (`src/lib/supabase/proxy.ts`) ignores `getUser` errors silently. That's fine (pages re-check), but an Auth outage now logs once per page check and not at all in the proxy. Consider whether outage logs need rate limiting or an alert once the pilot is live. Found in MMAC-32.
-- After a deploy, a tab still open on the old build calls a Server Action ID that no longer exists ("Failed to find Server Action", per the Next.js docs). For a pending saved attempt, the form treats that as "could not confirm" and offers Retry, which fails the same way until the page is reloaded. Consider telling the applicant to reload when this happens, or pinning action IDs across deploys. Found in MMAC-17.
+- After a deploy, a tab still open on the old build calls a Server Action ID that no longer exists ("Failed to find Server Action", per the Next.js docs). For a pending saved attempt, the form treats that as "could not confirm" and offers Retry, which fails the same way until the page is reloaded. Consider telling the applicant to reload when this happens, or pinning action IDs across deploys. Found in MMAC-17. Now MMAC-40.
 - Form tests run the component in a `vm` sandbox; RHF only clones plain objects from its own realm, so the shared test harness (`tests/helpers/get-help-form.mjs`) copies the form defaults across. Worth knowing before writing new form tests. Found in MMAC-17.
