@@ -166,7 +166,7 @@ Step 3 of the Get Help workflow ("Request Services") for a single animal, using 
   - **Merge order: apply the migration to the dev DB (step 3) BEFORE merging to main.** The new code asks for columns and function inputs that only exist after the migration. Merging first breaks the live admin detail page and public submissions.
 - [ ] **Slice 2b — Multiple animals per request** ← current
   - 2026-12-06: Sprint 2 planned in Jira. Slice 2b split into design doc (MMAC-34), save (MMAC-35), form (MMAC-17) and admin view (MMAC-36); MMAC-32 secondary. Default: up to 3 animals per request, pending MMAC review. New go-live tracking: MMAC-37 open product decisions, MMAC-38 register of defaults awaiting MMAC review, MMAC-39 post-go-live support plan.
-  - [ ] **MMAC-34** Design doc: docs/slice2b-multiple-animals.md (outline draft 2026-12-09; full design 2026-12-12, awaiting Tracy's review; defaults D1–D9 pending MMAC review)
+  - [ ] **MMAC-34** Design doc: docs/slice2b-multiple-animals.md (outline draft 2026-12-09; full design 2026-12-12, awaiting Tracy's review; defaults D1–D10 pending MMAC review)
   - [ ] **MMAC-35** Save: migration, contract v3, SQL + Node tests. Apply the migration to the dev DB before merging to `main`.
   - [ ] **MMAC-36** Admin view: every animal in entered order; animal count on the request list
   - [ ] **MMAC-17** Form: add/remove up to 3 animals, per-animal prescreen and services

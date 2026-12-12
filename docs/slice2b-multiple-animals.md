@@ -31,6 +31,7 @@ outline draft.
 | D7 | Animal order | Kept as entered and **stored**, so admin shows animals in the applicant's order. |
 | D8 | Animal labels | "Animal 1", "Animal 2", "Animal 3". Once a name is entered, headings and error messages add it: "Animal 2 (Pepper)". |
 | D9 | One contribution | The stated contribution stays one amount for the whole request, not per animal. |
+| D10 | Success card | Lists the submitted animals by name (e.g. "We received your request for Biscuit, Pepper and Animal 3"). Unnamed animals use the D8 labels. Decided by Tracy 2026-12-12. |
 
 **Why a cap (D1):** AGENTS.md: "Make it extremely easy to ask for help. Do not make it
 easy to consume a scarce resource until MMAC has decided to give it to you." Three keeps
@@ -352,8 +353,22 @@ values: one blank animal.
 
 ### 4.6 Success card
 
-Unchanged ("request received"). Listing the submitted animals on the success card is a
-question for MMAC (§8), not part of this slice.
+The success card lists the submitted animals by name (D10): "We received your request
+for Biscuit, Pepper and Animal 3." It joins the names as a list ("Biscuit", "Biscuit and
+Pepper", "Biscuit, Pepper and Animal 3"). An unnamed animal uses its D8 label, based on its
+position in the submission.
+
+- **Names come from the saved attempt**, never from the live form values. They're read
+  from `attempt.submission.data.animals` (or `animalName` for a one-animal v1/v2
+  attempt) when the success result arrives. They're correct after a retry, and after a
+  reload while the attempt is still pending, because both use the same frozen snapshot.
+- **After a reload once the request is complete:** `finishSubmissionAttempt` replaces
+  the record with only `submissionId` and `requestId`, so no submitted data survives
+  confirmed success. The names aren't available then, and the card falls back to "We
+  received your request." Keeping names in the completed record would change that
+  privacy rule, so it's a separate decision (not proposed here).
+- Names are rendered as text (no HTML) and are part of the card's existing status
+  announcement.
 
 ---
 
@@ -455,7 +470,7 @@ Production (Phase 4.5) is unaffected until the planned `db push` of all migratio
 |---|---|---|---|
 | **MMAC-35 — Save** | Migration (§1), function (§2), down migration (reviewed, not applied), SQL tests, PGlite rehearsal; Zod v3 + v2 freeze, submission union, server action, attempt-library v3 support and `toFormValues`; Node tests for those. The form keeps creating v2 attempts. | MMAC-34 approved | **Migration applied to dev DB (§6) before merge.** |
 | **MMAC-36 — Admin view** | `sort_order` in detail select/schema, loader sorting, multi-animal headings, list count line, shared ordering helper; tests. | MMAC-35 merged (needs `sort_order`) | Normal PR. |
-| **MMAC-17 — Form** | `useFieldArray` layout (§4), add/remove, per-animal ids and errors, live region, `beginSubmissionAttempt` → v3; form tests; 375/768/1280 check; browser end-to-end with three fictional animals. | MMAC-35 merged | Normal PR, after MMAC-36. |
+| **MMAC-17 — Form** | `useFieldArray` layout (§4), add/remove, per-animal ids and errors, live region, `beginSubmissionAttempt` → v3; success card lists the animals (§4.6, D10), with a test covering one, two and three animals, unnamed labels, names after a retry, and the fallback after a reload once complete; form tests; 375/768/1280 check; browser end-to-end with three fictional animals. | MMAC-35 merged | Normal PR, after MMAC-36. |
 
 Recommended order: **35 → 36 → 17**, so the admin view can show multi-animal requests
 in the right order before the public form can create them.
@@ -464,11 +479,11 @@ in the right order before the public form can create them.
 
 ## 8. For MMAC's review
 
-Confirm or change Tracy's defaults (§0, D1–D9), plus:
+Confirm or change Tracy's defaults (§0, D1–D10), plus:
 
 1. Is 3 the right limit? What should someone with more animals do (D4)?
 2. Is one "Tell us what you need help with" box for the whole request enough, or do you
    want a short note per animal?
-3. Should the success card list the animals that were submitted?
+3. Confirm: should the success card list the animals (D10)?
 4. Are households with many animals (colonies, community cats) something the Get Help
    form should route elsewhere, rather than a longer form?
