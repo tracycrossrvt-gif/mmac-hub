@@ -35,13 +35,19 @@ function sessionCookie(id) {
 }
 const approvedCookie = sessionCookie(approvedId);
 const otherCookie = sessionCookie(otherId);
+// MMAC-32: a session whose Auth check gets a 503, as during a Supabase Auth outage.
+const outageId = randomUUID();
+const outageCookie = sessionCookie(outageId);
+const outageTokens = new Set([...users.keys()].filter((token) => users.get(token).id === outageId));
 const mock = createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const send = (status, body) => {
     res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body));
   };
   if (url.pathname === "/auth/v1/user") {
-    const user = users.get(req.headers.authorization?.replace("Bearer ", ""));
+    const token = req.headers.authorization?.replace("Bearer ", "");
+    if (outageTokens.has(token)) return send(503, { message: `PRIVATE_PROVIDER_DETAIL ${token}` });
+    const user = users.get(token);
     return send(user ? 200 : 401, user ?? { message: "No user" });
   }
   if (url.pathname === "/rest/v1/assistance_requests") {
@@ -171,6 +177,25 @@ try {
     assert.equal(traffic.reads, before, "denied pages must never reach privileged REST reads");
   }
   console.log("PASS anonymous and non-admin queue/detail: denied before database reads");
+  {
+    const before = traffic.reads, logStart = serverOutput.length;
+    for (const route of ["/admin/requests", detailRoute]) {
+      const response = await fetch(base + route, { redirect: "manual", headers: { Cookie: outageCookie } });
+      assert.equal(response.status, 307);
+      assert.equal(new URL(response.headers.get("location"), base).pathname, "/admin/unavailable");
+    }
+    assert.equal(traffic.reads, before, "an Auth outage must never reach privileged REST reads");
+    const page = await fetch(base + "/admin/unavailable");
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /We can&#x27;t verify access right now\./);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const logged = serverOutput.slice(logStart);
+    assert.match(logged, /AuthRetryableFetchError 503/);
+    for (const secret of ["PRIVATE_PROVIDER_DETAIL", outageId, "verified@example.com", "synthetic-test-signature"]) {
+      assert.ok(!logged.includes(secret), "server log must not contain " + secret);
+    }
+  }
+  console.log("PASS Auth outage (503): retry page, not login or denied; log has class and status only");
   const allowed = await fetch(base + detailRoute, { headers: { Cookie: approvedCookie } });
   assert.equal(allowed.status, 200);
   const html = await allowed.text();

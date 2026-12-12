@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
+import { AuthRetryableFetchError, AuthSessionMissingError } from "@supabase/supabase-js";
 import { appLoader } from "./helpers/load-app.mjs";
 import { caseFixture, eventFixture } from "./fixtures/case.mjs";
 
@@ -57,7 +58,8 @@ for (const [name, options, destination] of [
   ["non-allowlisted with misleading metadata", { user: { id: otherId, email: "verified@example.com", user_metadata: { role: "admin", id: adminId } } }, "/admin/denied"],
   ["missing config", { ids: null }, "/admin/denied"],
   ["malformed config", { ids: `${adminId},bad` }, "/admin/denied"],
-  ["unverified identity", { verifyError: {} }, "/admin/login"],
+  ["unverified identity", { verifyError: new AuthSessionMissingError() }, "/admin/login"],
+  ["Auth outage", { verifyError: new AuthRetryableFetchError("PRIVATE_PROVIDER_DETAIL", 503) }, "/admin/unavailable"],
 ]) {
   test(`${name}: both new entry points deny before privileged access`, async () => {
     const h = harness(options);

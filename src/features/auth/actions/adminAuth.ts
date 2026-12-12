@@ -6,7 +6,8 @@ import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
 import { getAdminUserIds } from "@/features/auth/server/adminAllowlist";
-import { getAdminAccess } from "@/features/auth/server/requireAdmin";
+import { accessDestination, getAdminAccess } from "@/features/auth/server/requireAdmin";
+import { classifyAuthError, logAuthUnavailable } from "@/features/auth/server/authErrors";
 
 export type AuthActionState = { message: string };
 
@@ -30,17 +31,30 @@ export async function signInAdmin(
     return { message: "Administrator sign-in is unavailable. Please contact the site administrator." };
   }
 
+  let authUnavailable = false;
   try {
     const supabase = await createClient({ requireCookieWrites: true });
     const { error } = await supabase.auth.signInWithPassword(credentials.data);
     // Never return provider errors, submitted credentials, or session tokens.
-    if (error) return { message: "Unable to sign in. Check your details and try again." };
-  } catch {
-    return { message: "Unable to sign in. Please try again later." };
+    // A wrong email or password (and any other 4xx answer) gets the same message,
+    // so it never reveals whether an account exists.
+    if (error) {
+      if (classifyAuthError(error) === "unauthenticated") {
+        return { message: "Unable to sign in. Check your details and try again." };
+      }
+      logAuthUnavailable(error);
+      authUnavailable = true;
+    }
+  } catch (error) {
+    logAuthUnavailable(error);
+    authUnavailable = true;
   }
+  // redirect() throws, so it stays outside the try above.
+  if (authUnavailable) redirect(accessDestination.unavailable);
 
   const access = await getAdminAccess();
-  if (!access.allowed) redirect("/admin/denied");
+  // Signed in but Auth could not confirm who: say so, don't claim "no access".
+  if (!access.allowed) redirect(access.reason === "unavailable" ? accessDestination.unavailable : "/admin/denied");
   revalidatePath("/admin", "layout");
   redirect("/admin");
 }
