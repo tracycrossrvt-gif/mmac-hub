@@ -1,26 +1,32 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import {
-  GetHelpFormInput,
   getHelpSchema,
+  maxAnimals,
+  type AnimalFormInput,
   type GetHelpFormData,
+  type GetHelpFormInput,
 } from "@/features/assistance/validation/getHelpSchema";
 
 import { submitGetHelpRequest } from "@/features/assistance/actions/submitGetHelpRequest";
 
 import {
   beginSubmissionAttempt, blockSubmissionAttempt,
-  finishSubmissionAttempt, readSubmissionAttempt, verifyPendingAttempt,
+  finishSubmissionAttempt, readSubmissionAttempt, submittedAnimalNames, toFormValues, verifyPendingAttempt,
   type PendingSubmissionAttempt, type PublicSubmissionAttempt,
 } from "@/features/assistance/lib/publicSubmissionAttempt";
 
 import {
   optionsForSpecies, serviceAdviceLabel, type PublicServiceOption,
 } from "@/features/assistance/serviceOptions";
+
+import {
+  animalAddedNotice, animalLabel, animalLimitNotice, animalRemovedNotice, receivedMessage,
+} from "@/features/assistance/animalLabels";
 
 import { siteInfo } from "@/components/layout/siteInfo";
 import { buttonStyles } from "@/components/ui/button";
@@ -32,31 +38,57 @@ const retryMessage = "We could not confirm receipt. Keep this tab open and use R
 const conflictMessage = "The saved submission could not be safely confirmed. It has been stopped to avoid a duplicate. Do not start another request for this attempt.";
 const receivedButUnsavedMessage = "Your request was received, but this browser could not safely save the confirmation or clear saved details. Close this tab. Do not submit this request again.";
 
-// Fields that can fail validation, in form order, with the id of the control
-// the error summary links to.
-const errorFields: [keyof GetHelpFormInput, string][] = [
+// Shared (once per request) fields that can fail validation, with the id of the
+// control the error summary links to. Animal fields sit between these two groups.
+type SharedField = "firstName" | "lastName" | "phone" | "email" | "helpSummary" | "availableDays" | "statedContributionAmount";
+const errorFieldsBeforeAnimals: [SharedField, string][] = [
   ["firstName", "first-name"],
   ["lastName", "last-name"],
   ["phone", "phone"],
   ["email", "email"],
+];
+const errorFieldsAfterAnimals: [SharedField, string][] = [
+  ["helpSummary", "help-summary"],
+  ["availableDays", "available-monday"],
+  ["statedContributionAmount", "contribution-amount"],
+];
+// Per-animal fields in card order (details, health, services). Ids are prefixed
+// with "animal-<position>-". "service-first" is a placeholder for the first
+// checkbox shown in that animal's services group.
+type AnimalField = "species" | "sex" | "alteredStatus" | "age" | "lastHeatCycleNotes" | "rabiesStatus" | "preventionUseStatus" | "serviceIds";
+const animalErrorFields: [AnimalField, string][] = [
   ["species", "species"],
   ["sex", "sex"],
   ["alteredStatus", "altered-status"],
   ["age", "age"],
   ["lastHeatCycleNotes", "last-heat-cycle"],
-  // Placeholder target: the first checkbox shown in the services group.
-  ["serviceIds", "service-first"],
-  ["helpSummary", "help-summary"],
   ["rabiesStatus", "rabies-status"],
   ["preventionUseStatus", "prevention-use"],
-  ["availableDays", "available-monday"],
-  ["statedContributionAmount", "contribution-amount"],
+  ["serviceIds", "service-first"],
 ];
+
+const blankAnimal = (): AnimalFormInput => ({
+  animalName: "",
+  species: "",
+  sex: "",
+  alteredStatus: "",
+  age: "",
+  breed: "",
+  colorDescription: "",
+  lastHeatCycleNotes: "",
+  rabiesStatus: "",
+  preventionUseStatus: "",
+  preventionProduct: "",
+  medicalConcerns: "",
+  serviceIds: [],
+  serviceAdviceRequested: false,
+});
 
 const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 const cardClass = "rounded-2xl bg-white p-5 shadow-sm sm:p-8";
 const headingClass = "font-display text-2xl font-semibold text-primary";
+const subheadingClass = "font-display text-xl font-semibold text-primary";
 const labelClass = "block text-sm font-medium text-text";
 const hintClass = "mt-1 text-sm text-text/80";
 const controlClass =
@@ -92,6 +124,11 @@ function removedNotice(names: string[], species: unknown) {
     : `${list} ${names.length === 1 ? "was" : "were"} removed. For other animals, choose “${serviceAdviceLabel}” and tell us what you need below.`;
 }
 
+const message = (error: unknown) => {
+  const text = (error as { message?: unknown } | undefined)?.message;
+  return typeof text === "string" ? text : undefined;
+};
+
 export function GetHelpForm({
   serviceOptions = [],
   serviceOptionsUnavailable = false,
@@ -116,29 +153,20 @@ export function GetHelpForm({
       lastName: "",
       phone: "",
       email: "",
-      animalName: "",
-      species: "",
-      sex: "",
-      alteredStatus: "",
-      age: "",
-      breed: "",
-      colorDescription: "",
-      lastHeatCycleNotes: "",
       helpSummary: "",
-      rabiesStatus: "",
-      preventionUseStatus: "",
-      preventionProduct: "",
-      medicalConcerns: "",
       availableDays: [],
-      serviceIds: [],
-      serviceAdviceRequested: false,
       transportationNotes: "",
       additionalInformation: "",
+      animals: [blankAnimal()],
     },
   });
+  const { fields, append, remove } = useFieldArray({ control, name: "animals" });
   const [submitResult, setSubmitResult] = useState<
   Awaited<ReturnType<typeof submitGetHelpRequest>> | null
 >(null);
+  // D10: names for the success card, taken from the saved attempt (null after a
+  // reload once complete: the completed record keeps no submitted data).
+  const [received, setReceived] = useState<string[] | null>(null);
 
   const [attempt, setAttempt] = useState<PublicSubmissionAttempt | null>(null);
   const [ready, setReady] = useState(false);
@@ -148,6 +176,13 @@ export function GetHelpForm({
   const currentAttempt = useRef<PublicSubmissionAttempt | null>(null);
   const [invalidSubmits, setInvalidSubmits] = useState(0);
   const summaryRef = useRef<HTMLDivElement>(null);
+  // One polite live region for add, remove and species-pruning announcements.
+  const [announcement, setAnnouncement] = useState("");
+  // Visible pruning notice per animal, keyed by the field-array id so it follows
+  // the animal when later animals are renumbered.
+  const [serviceNotices, setServiceNotices] = useState<Record<string, string>>({});
+  // Heading to focus after the next render (add or remove an animal).
+  const focusAfterRender = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -159,7 +194,9 @@ export function GetHelpForm({
         const saved = readSubmissionAttempt(window.sessionStorage);
         currentAttempt.current = saved;
         setAttempt(saved);
-        if (saved && saved.state !== "complete") reset(saved.submission.data, { keepDefaultValues: true });
+        // Display only: a v1/v2 snapshot shows as one animal. Retry always sends
+        // the saved submission itself.
+        if (saved && saved.state !== "complete") reset(toFormValues(saved.submission), { keepDefaultValues: true });
         if (saved?.state === "complete") setSubmitResult({ success: true, requestId: saved.requestId, status: "new" });
       } catch {
         setStorageError(storageMessage);
@@ -174,35 +211,49 @@ export function GetHelpForm({
     if (invalidSubmits > 0) summaryRef.current?.focus();
   }, [invalidSubmits]);
 
-  const sex = useWatch({
-    control,
-    name: "sex",
+  // After adding or removing an animal, focus the right card heading once it exists.
+  useEffect(() => {
+    const id = focusAfterRender.current;
+    if (!id) return;
+    focusAfterRender.current = null;
+    document.getElementById(id)?.focus();
   });
 
-  const alteredStatus = useWatch({
-    control,
-    name: "alteredStatus",
-  });
+  const animalValues = useWatch({ control, name: "animals" }) ?? [];
+  const labelFor = (index: number) => animalLabel(index + 1, animalValues[index]?.animalName);
+  const locked = !ready || sending || !!attempt || !!storageError || submitResult?.success === true;
 
-  const shouldShowHeatCycle =
-    sex === "female" && alteredStatus === "unaltered";
-
-  const species = useWatch({ control, name: "species" });
-  const visibleServices = optionsForSpecies(serviceOptions, species);
-  const [serviceNotice, setServiceNotice] = useState("");
-
-  // Never submit hidden selections: when the applicant changes species, drop
-  // options that no longer apply and say so politely.
-  const pruneServices = (nextSpecies: unknown) => {
-    const selected = getValues("serviceIds");
+  // Never submit hidden selections: when an animal's species changes, drop
+  // options that no longer apply to it and say so politely.
+  const pruneServices = (index: number, fieldId: string, nextSpecies: unknown) => {
+    const selected = getValues(`animals.${index}.serviceIds`);
     if (!Array.isArray(selected)) return;
     const allowed = new Set(optionsForSpecies(serviceOptions, nextSpecies).map((option) => option.id));
     const removed = selected.filter((id) => !allowed.has(id));
-    setServiceNotice(removed.length === 0 ? "" : removedNotice(
-      removed.map((id) => serviceOptions.find((option) => option.id === id)?.name ?? "A service"), nextSpecies));
+    const notice = removed.length === 0 ? "" : removedNotice(
+      removed.map((id) => serviceOptions.find((option) => option.id === id)?.name ?? "A service"), nextSpecies);
+    setServiceNotices((current) => ({ ...current, [fieldId]: notice }));
     if (removed.length > 0) {
-      setValue("serviceIds", selected.filter((id) => allowed.has(id)), { shouldValidate: invalidSubmits > 0 });
+      setAnnouncement(`${labelFor(index)}: ${notice}`);
+      setValue(`animals.${index}.serviceIds`, selected.filter((id) => allowed.has(id)), { shouldValidate: invalidSubmits > 0 });
     }
+  };
+
+  const addAnimal = () => {
+    if (locked || fields.length >= maxAnimals) return;
+    const position = fields.length + 1;
+    append(blankAnimal(), { shouldFocus: false });
+    setAnnouncement(animalAddedNotice(position));
+    focusAfterRender.current = `animal-${position}-heading`;
+  };
+
+  // D5: animals 2 and 3 only. Later animals renumber; focus moves to the card above.
+  const removeAnimal = (index: number) => {
+    if (locked || index === 0) return;
+    const label = labelFor(index);
+    remove(index);
+    setAnnouncement(animalRemovedNotice(label, fields.length - 1));
+    focusAfterRender.current = `animal-${index}-heading`;
   };
 
   const sendAttempt = async (pending: PendingSubmissionAttempt) => {
@@ -222,6 +273,7 @@ export function GetHelpForm({
       }
       setSubmitResult(result);
       if (result.success) {
+        setReceived(submittedAnimalNames(pending.submission));
         reset(); // Clear sensitive DOM and React state even if storage fails.
         const completed: PublicSubmissionAttempt = { version: 1, state: "complete",
           submissionId: pending.submission.submissionId, requestId: result.requestId };
@@ -261,24 +313,33 @@ export function GetHelpForm({
 
   // Accessibility wiring for a validated control: error styling, and the
   // control described by its hint (if any) and its error message (if any).
-  const describe = (id: string, name: keyof GetHelpFormInput, hintId?: string) => {
-    const describedBy = [hintId, errors[name] ? `${id}-error` : undefined].filter(Boolean).join(" ");
+  const wire = (id: string, error: string | undefined, hintId?: string) => {
+    const describedBy = [hintId, error ? `${id}-error` : undefined].filter(Boolean).join(" ");
     return {
       id,
-      "aria-invalid": errors[name] ? (true as const) : undefined,
+      "aria-invalid": error ? (true as const) : undefined,
       "aria-describedby": describedBy || undefined,
     };
   };
-  const errorMessage = (name: keyof GetHelpFormInput) => {
-    const message = errors[name]?.message;
-    return typeof message === "string" ? message : undefined;
-  };
+  const errorMessage = (name: SharedField) => message(errors[name]);
+  const describe = (id: string, name: SharedField, hintId?: string) => wire(id, errorMessage(name), hintId);
+  const animalError = (index: number, name: AnimalField) => message(errors.animals?.[index]?.[name]);
+  // Array-level problems (none / too many) can't come from the UI; shown by the add button.
+  const animalsError = message(errors.animals?.root) ?? message(errors.animals);
 
-  const firstServiceTarget = visibleServices.length > 0 ? "service-0" : "service-advice";
-  const summaryItems = errorFields.flatMap(([name, id]) => {
-    const message = errorMessage(name);
-    return message ? [{ id: id === "service-first" ? firstServiceTarget : id, message }] : [];
-  });
+  const servicesFor = (index: number) => optionsForSpecies(serviceOptions, animalValues[index]?.species);
+  const summaryItem = (id: string, text: string | undefined) => (text ? [{ id, message: text }] : []);
+  const summaryItems = [
+    ...errorFieldsBeforeAnimals.flatMap(([name, id]) => summaryItem(id, errorMessage(name))),
+    ...fields.flatMap((_, index) => animalErrorFields.flatMap(([name, id]) => {
+      const text = animalError(index, name);
+      const target = id === "service-first" ? (servicesFor(index).length > 0 ? "service-0" : "service-advice") : id;
+      // D8: entries name the animal ("Animal 2 (Pepper): Select a species.").
+      return summaryItem(`animal-${index + 1}-${target}`, text && `${labelFor(index)}: ${text}`);
+    })),
+    ...summaryItem("add-animal", animalsError),
+    ...errorFieldsAfterAnimals.flatMap(([name, id]) => summaryItem(id, errorMessage(name))),
+  ];
 
   // One card for every unresolved or failed state. A fresh server result
   // supersedes the saved-attempt message so the same advice isn't shown twice.
@@ -327,7 +388,7 @@ export function GetHelpForm({
         </div>
       )}
 
-      <fieldset disabled={!ready || sending || !!attempt || !!storageError || submitResult?.success === true} className="space-y-6">
+      <fieldset disabled={locked} className="space-y-6">
       <legend className="sr-only">Assistance request details</legend>
       {/* ABOUT YOU */}
       <section aria-labelledby="about-you-heading" className={cardClass}>
@@ -396,151 +457,327 @@ export function GetHelpForm({
         </div>
       </section>
 
-      {/* ABOUT YOUR ANIMAL */}
-      <section aria-labelledby="animal-heading" className={cardClass}>
-        <h2 id="animal-heading" className={headingClass}>
-          About Your Animal
-        </h2>
+      {/* ANIMALS: one card per animal (1–3), in the applicant's order. */}
+      {fields.map((field, index) => {
+        const position = index + 1;
+        const prefix = `animal-${position}`;
+        const values = animalValues[index];
+        const label = labelFor(index);
+        const visibleServices = servicesFor(index);
+        const species = values?.species;
+        const shouldShowHeatCycle = values?.sex === "female" && values?.alteredStatus === "unaltered";
+        const servicesError = animalError(index, "serviceIds");
+        const serviceNotice = serviceNotices[field.id] ?? "";
+        return (
+          <section key={field.id} aria-labelledby={`${prefix}-heading`} className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id={`${prefix}-heading`} tabIndex={-1} className={headingClass}>
+                {label}
+              </h2>
+              {index > 0 && (
+                <button
+                  type="button"
+                  onClick={() => removeAnimal(index)}
+                  disabled={locked}
+                  aria-label={`Remove ${label}`}
+                  className={buttonStyles("outlineDark", "w-full sm:w-auto")}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
 
-        <p className={hintClass}>
-          Start with one animal. We&apos;ll add support for multiple animals
-          after we validate the basic form structure.
-        </p>
+            <div className="mt-6 grid gap-6 sm:grid-cols-2">
+              <div>
+                <label htmlFor={`${prefix}-animal-name`} className={labelClass}>
+                  Animal&apos;s name
+                </label>
+                <input
+                  id={`${prefix}-animal-name`}
+                  type="text"
+                  className={controlClass}
+                  {...register(`animals.${index}.animalName`)}
+                />
+              </div>
 
-        <div className="mt-6 grid gap-6 sm:grid-cols-2">
-          <div>
-            <label htmlFor="animal-name" className={labelClass}>
-              Animal&apos;s name
-            </label>
-            <input
-              id="animal-name"
-              type="text"
-              className={controlClass}
-              {...register("animalName")}
-            />
-          </div>
+              <div>
+                <label htmlFor={`${prefix}-species`} className={labelClass}>
+                  Species
+                </label>
+                <select
+                  className={controlClass}
+                  {...wire(`${prefix}-species`, animalError(index, "species"))}
+                  {...register(`animals.${index}.species`, { onChange: (event) => pruneServices(index, field.id, event.target.value) })}
+                >
+                  <option value="" disabled>
+                    Select one
+                  </option>
+                  <option value="dog">Dog</option>
+                  <option value="cat">Cat</option>
+                  <option value="other">Other</option>
+                </select>
+                <FieldError id={`${prefix}-species`} message={animalError(index, "species")} />
+              </div>
 
-          <div>
-            <label htmlFor="species" className={labelClass}>
-              Species
-            </label>
-            <select
-              className={controlClass}
-              {...describe("species", "species")}
-              {...register("species", { onChange: (event) => pruneServices(event.target.value) })}
+              <div>
+                <label htmlFor={`${prefix}-sex`} className={labelClass}>
+                  Sex
+                </label>
+                <select
+                  className={controlClass}
+                  {...wire(`${prefix}-sex`, animalError(index, "sex"))}
+                  {...register(`animals.${index}.sex`)}
+                >
+                  <option value="" disabled>
+                    Select one
+                  </option>
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                  <option value="unknown">Unknown</option>
+                </select>
+                <FieldError id={`${prefix}-sex`} message={animalError(index, "sex")} />
+              </div>
+
+              <div>
+                <label htmlFor={`${prefix}-altered-status`} className={labelClass}>
+                  Spay / neuter status
+                </label>
+                <select
+                  className={controlClass}
+                  {...wire(`${prefix}-altered-status`, animalError(index, "alteredStatus"))}
+                  {...register(`animals.${index}.alteredStatus`)}
+                >
+                  <option value="" disabled>
+                    Select one
+                  </option>
+                  <option value="altered">Spayed / neutered</option>
+                  <option value="unaltered">Not spayed / neutered</option>
+                  <option value="unknown">I&apos;m not sure</option>
+                </select>
+                <FieldError id={`${prefix}-altered-status`} message={animalError(index, "alteredStatus")} />
+              </div>
+
+              <div>
+                <label htmlFor={`${prefix}-age`} className={labelClass}>
+                  Approximate age
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  className={controlClass}
+                  {...wire(`${prefix}-age`, animalError(index, "age"))}
+                  {...register(`animals.${index}.age`)}
+                />
+                <FieldError id={`${prefix}-age`} message={animalError(index, "age")} />
+              </div>
+
+              <div>
+                <label htmlFor={`${prefix}-breed`} className={labelClass}>
+                  Breed, if known
+                </label>
+                <input
+                  id={`${prefix}-breed`}
+                  type="text"
+                  className={controlClass}
+                  {...register(`animals.${index}.breed`)}
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label htmlFor={`${prefix}-color-description`} className={labelClass}>
+                  Color or description
+                </label>
+                <input
+                  id={`${prefix}-color-description`}
+                  type="text"
+                  className={controlClass}
+                  {...register(`animals.${index}.colorDescription`)}
+                />
+              </div>
+
+              {shouldShowHeatCycle && (
+                <div className="sm:col-span-2">
+                  <label htmlFor={`${prefix}-last-heat-cycle`} className={labelClass}>
+                    When was her last heat cycle?
+                  </label>
+
+                  <p id={`${prefix}-last-heat-cycle-hint`} className={hintClass}>
+                    An approximate answer is fine. If you aren&apos;t sure, you can
+                    enter &quot;Unknown.&quot;
+                  </p>
+
+                  <input
+                    type="text"
+                    {...register(`animals.${index}.lastHeatCycleNotes`)}
+                    {...wire(`${prefix}-last-heat-cycle`, animalError(index, "lastHeatCycleNotes"), `${prefix}-last-heat-cycle-hint`)}
+                    className={controlClass}
+                  />
+
+                  <FieldError id={`${prefix}-last-heat-cycle`} message={animalError(index, "lastHeatCycleNotes")} />
+                </div>
+              )}
+            </div>
+
+            {/* HEALTH & PREVENTION (per animal) */}
+            <h3 className={`mt-8 ${subheadingClass}`}>Health &amp; prevention</h3>
+
+            <p className={hintClass}>
+              Answer what you know. It&apos;s okay if you aren&apos;t sure.
+            </p>
+
+            <div className="mt-6 grid gap-6">
+              <div>
+                <label htmlFor={`${prefix}-rabies-status`} className={labelClass}>
+                  Rabies vaccination status
+                </label>
+                <select
+                  className={controlClass}
+                  {...wire(`${prefix}-rabies-status`, animalError(index, "rabiesStatus"))}
+                  {...register(`animals.${index}.rabiesStatus`)}
+                >
+                  <option value="" disabled>
+                    Select one
+                  </option>
+                  <option value="current">Current</option>
+                  <option value="not_current">Not current</option>
+                  <option value="unknown">I&apos;m not sure</option>
+                </select>
+                <FieldError id={`${prefix}-rabies-status`} message={animalError(index, "rabiesStatus")} />
+              </div>
+
+              <div>
+                <label htmlFor={`${prefix}-prevention-use`} className={labelClass}>
+                  Is your animal currently receiving parasite prevention?
+                </label>
+                <select
+                  className={controlClass}
+                  {...wire(`${prefix}-prevention-use`, animalError(index, "preventionUseStatus"))}
+                  {...register(`animals.${index}.preventionUseStatus`)}
+                >
+                  <option value="" disabled>
+                    Select one
+                  </option>
+                  <option value="using">Yes</option>
+                  <option value="not_using">No</option>
+                  <option value="unknown">I&apos;m not sure</option>
+                </select>
+                <FieldError id={`${prefix}-prevention-use`} message={animalError(index, "preventionUseStatus")} />
+              </div>
+
+              <div>
+                <label htmlFor={`${prefix}-prevention-product`} className={labelClass}>
+                  Prevention product, if known
+                </label>
+                <input
+                  id={`${prefix}-prevention-product`}
+                  type="text"
+                  className={controlClass}
+                  {...register(`animals.${index}.preventionProduct`)}
+                />
+              </div>
+
+              <div>
+                <label htmlFor={`${prefix}-medical-concerns`} className={labelClass}>
+                  Are there any health concerns we should know about?
+                </label>
+                <p id={`${prefix}-medical-concerns-hint`} className={hintClass}>
+                  Tell us about anything you&apos;ve noticed, such as changes in
+                  appetite or energy, vomiting, discharge, swelling, possible
+                  pregnancy, or anything else that concerns you.
+                </p>
+                <textarea
+                  id={`${prefix}-medical-concerns`}
+                  rows={4}
+                  aria-describedby={`${prefix}-medical-concerns-hint`}
+                  className={controlClass}
+                  {...register(`animals.${index}.medicalConcerns`)}
+                />
+              </div>
+            </div>
+
+            {/* REQUESTED SERVICES (per animal, Slice 2a rules) */}
+            <fieldset
+              className="mt-8"
+              aria-describedby={[`${prefix}-services-hint`, servicesError ? `${prefix}-services-error` : undefined].filter(Boolean).join(" ")}
             >
-              <option value="" disabled>
-                Select one
-              </option>
-              <option value="dog">Dog</option>
-              <option value="cat">Cat</option>
-              <option value="other">Other</option>
-            </select>
-            <FieldError id="species" message={errorMessage("species")} />
-          </div>
+              <legend className="text-sm font-medium text-text">
+                Which services are you asking about for {values?.animalName?.trim() || `Animal ${position}`}?
+              </legend>
 
-          <div>
-            <label htmlFor="sex" className={labelClass}>
-              Sex
-            </label>
-            <select
-              className={controlClass}
-              {...describe("sex", "sex")}
-              {...register("sex")}
-            >
-              <option value="" disabled>
-                Select one
-              </option>
-              <option value="male">Male</option>
-              <option value="female">Female</option>
-              <option value="unknown">Unknown</option>
-            </select>
-            <FieldError id="sex" message={errorMessage("sex")} />
-          </div>
-
-          <div>
-            <label htmlFor="altered-status" className={labelClass}>
-              Spay / neuter status
-            </label>
-            <select
-              className={controlClass}
-              {...describe("altered-status", "alteredStatus")}
-              {...register("alteredStatus")}
-            >
-              <option value="" disabled>
-                Select one
-              </option>
-              <option value="altered">Spayed / neutered</option>
-              <option value="unaltered">Not spayed / neutered</option>
-              <option value="unknown">I&apos;m not sure</option>
-            </select>
-            <FieldError id="altered-status" message={errorMessage("alteredStatus")} />
-          </div>
-
-          <div>
-            <label htmlFor="age" className={labelClass}>
-              Approximate age
-            </label>
-            <input
-              type="number"
-              min="0"
-              step="0.1"
-              className={controlClass}
-              {...describe("age", "age")}
-              {...register("age")}
-            />
-            <FieldError id="age" message={errorMessage("age")} />
-          </div>
-
-          <div>
-            <label htmlFor="breed" className={labelClass}>
-              Breed, if known
-            </label>
-            <input
-              id="breed"
-              type="text"
-              className={controlClass}
-              {...register("breed")}
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <label htmlFor="color-description" className={labelClass}>
-              Color or description
-            </label>
-            <input
-              id="color-description"
-              type="text"
-              className={controlClass}
-              {...register("colorDescription")}
-            />
-          </div>
-
-          {shouldShowHeatCycle && (
-            <div className="sm:col-span-2">
-              <label htmlFor="last-heat-cycle" className={labelClass}>
-                When was her last heat cycle?
-              </label>
-
-              <p id="last-heat-cycle-hint" className={hintClass}>
-                An approximate answer is fine. If you aren&apos;t sure, you can
-                enter &quot;Unknown.&quot;
+              <p id={`${prefix}-services-hint`} className={hintClass}>
+                Select all that apply. Asking doesn&apos;t guarantee a service.
               </p>
 
-              <input
-                type="text"
-                {...register("lastHeatCycleNotes")}
-                {...describe("last-heat-cycle", "lastHeatCycleNotes", "last-heat-cycle-hint")}
-                className={controlClass}
-              />
+              {serviceOptionsUnavailable ? (
+                <p className={hintClass}>
+                  We couldn&apos;t load the list of services right now. Choose &ldquo;Not sure&rdquo; and tell us what you need below.
+                </p>
+              ) : species !== "dog" && species !== "cat" && species !== "other" ? (
+                <p className={hintClass}>Choose a species above to see the services we can help with.</p>
+              ) : null}
 
-              <FieldError id="last-heat-cycle" message={errorMessage("lastHeatCycleNotes")} />
-            </div>
-          )}
-        </div>
-      </section>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {visibleServices.map((option, optionIndex) => (
+                  <label
+                    key={option.id}
+                    className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-text/30 bg-white px-3 py-2 has-checked:border-primary has-checked:bg-primary/5"
+                  >
+                    <input
+                      id={`${prefix}-service-${optionIndex}`}
+                      type="checkbox"
+                      value={option.id}
+                      {...register(`animals.${index}.serviceIds`)}
+                      className="size-5 shrink-0 accent-primary"
+                    />
+                    <span className="text-sm">{option.name}</span>
+                  </label>
+                ))}
 
-      {/* HELP REQUESTED */}
+                {visibleServices.length > 0 && (
+                  <hr aria-hidden="true" className="my-1 border-text/15 sm:col-span-2" />
+                )}
+
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-text/30 bg-white px-3 py-2 has-checked:border-primary has-checked:bg-primary/5 sm:col-span-2">
+                  <input
+                    id={`${prefix}-service-advice`}
+                    type="checkbox"
+                    {...register(`animals.${index}.serviceAdviceRequested`)}
+                    className="size-5 shrink-0 accent-primary"
+                  />
+                  <span className="text-sm">{serviceAdviceLabel}</span>
+                </label>
+              </div>
+
+              {/* Visible only; the shared live region below makes the announcement. */}
+              {serviceNotice && <p className={hintClass}>{serviceNotice}</p>}
+              <FieldError id={`${prefix}-services`} message={servicesError} />
+            </fieldset>
+          </section>
+        );
+      })}
+
+      {/* ADD ANOTHER ANIMAL (D4: no fourth slot) */}
+      <div>
+        {fields.length < maxAnimals ? (
+          <button
+            id="add-animal"
+            type="button"
+            onClick={addAnimal}
+            disabled={locked}
+            aria-describedby={animalsError ? "add-animal-error" : undefined}
+            className={buttonStyles("outlineDark", "w-full sm:w-auto")}
+          >
+            Add another animal
+          </button>
+        ) : (
+          <p id="add-animal" tabIndex={-1} className={hintClass}>{animalLimitNotice}</p>
+        )}
+        <FieldError id="add-animal" message={animalsError} />
+        <p aria-live="polite" className="sr-only">{announcement}</p>
+      </div>
+
+      {/* HELP REQUESTED (shared: one summary for the whole request) */}
       <section aria-labelledby="help-heading" className={cardClass}>
         <h2 id="help-heading" className={headingClass}>
           What Help Do You Need?
@@ -550,62 +787,6 @@ export function GetHelpForm({
           Tell us what you are asking Macon Moves for help with. Requested
           services do not guarantee that care will be provided.
         </p>
-
-        <fieldset
-          className="mt-6"
-          aria-describedby={["services-hint", errorMessage("serviceIds") ? "services-error" : undefined].filter(Boolean).join(" ")}
-        >
-          <legend className="text-sm font-medium text-text">
-            Which services are you asking about?
-          </legend>
-
-          <p id="services-hint" className={hintClass}>
-            Select all that apply. Asking doesn&apos;t guarantee a service.
-          </p>
-
-          {serviceOptionsUnavailable ? (
-            <p className={hintClass}>
-              We couldn&apos;t load the list of services right now. Choose &ldquo;Not sure&rdquo; and tell us what you need below.
-            </p>
-          ) : species !== "dog" && species !== "cat" && species !== "other" ? (
-            <p className={hintClass}>Choose a species above to see the services we can help with.</p>
-          ) : null}
-
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {visibleServices.map((option, index) => (
-              <label
-                key={option.id}
-                className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-text/30 bg-white px-3 py-2 has-checked:border-primary has-checked:bg-primary/5"
-              >
-                <input
-                  id={`service-${index}`}
-                  type="checkbox"
-                  value={option.id}
-                  {...register("serviceIds")}
-                  className="size-5 shrink-0 accent-primary"
-                />
-                <span className="text-sm">{option.name}</span>
-              </label>
-            ))}
-
-            {visibleServices.length > 0 && (
-              <hr aria-hidden="true" className="my-1 border-text/15 sm:col-span-2" />
-            )}
-
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-text/30 bg-white px-3 py-2 has-checked:border-primary has-checked:bg-primary/5 sm:col-span-2">
-              <input
-                id="service-advice"
-                type="checkbox"
-                {...register("serviceAdviceRequested")}
-                className="size-5 shrink-0 accent-primary"
-              />
-              <span className="text-sm">{serviceAdviceLabel}</span>
-            </label>
-          </div>
-
-          <p aria-live="polite" className={serviceNotice ? hintClass : "sr-only"}>{serviceNotice}</p>
-          <FieldError id="services" message={errorMessage("serviceIds")} />
-        </fieldset>
 
         <div className="mt-6">
           <label htmlFor="help-summary" className={labelClass}>
@@ -621,88 +802,6 @@ export function GetHelpForm({
             {...register("helpSummary")}
           />
           <FieldError id="help-summary" message={errorMessage("helpSummary")} />
-        </div>
-      </section>
-
-      {/* HEALTH & PREVENTION */}
-      <section aria-labelledby="health-heading" className={cardClass}>
-        <h2 id="health-heading" className={headingClass}>
-          Health &amp; Prevention
-        </h2>
-
-        <p className={hintClass}>
-          Answer what you know. It&apos;s okay if you aren&apos;t sure.
-        </p>
-
-        <div className="mt-6 grid gap-6">
-          <div>
-            <label htmlFor="rabies-status" className={labelClass}>
-              Rabies vaccination status
-            </label>
-            <select
-              className={controlClass}
-              {...describe("rabies-status", "rabiesStatus")}
-              {...register("rabiesStatus")}
-            >
-              <option value="" disabled>
-                Select one
-              </option>
-              <option value="current">Current</option>
-              <option value="not_current">Not current</option>
-              <option value="unknown">I&apos;m not sure</option>
-            </select>
-            <FieldError id="rabies-status" message={errorMessage("rabiesStatus")} />
-          </div>
-
-          <div>
-            <label htmlFor="prevention-use" className={labelClass}>
-              Is your animal currently receiving parasite prevention?
-            </label>
-            <select
-              className={controlClass}
-              {...describe("prevention-use", "preventionUseStatus")}
-              {...register("preventionUseStatus")}
-              defaultValue=""
-            >
-              <option value="" disabled>
-                Select one
-              </option>
-              <option value="using">Yes</option>
-              <option value="not_using">No</option>
-              <option value="unknown">I&apos;m not sure</option>
-            </select>
-            <FieldError id="prevention-use" message={errorMessage("preventionUseStatus")} />
-          </div>
-
-          <div>
-            <label htmlFor="prevention-product" className={labelClass}>
-              Prevention product, if known
-            </label>
-            <input
-              id="prevention-product"
-              type="text"
-              className={controlClass}
-              {...register("preventionProduct")}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="medical-concerns" className={labelClass}>
-              Are there any health concerns we should know about?
-            </label>
-            <p id="medical-concerns-hint" className={hintClass}>
-              Tell us about anything you&apos;ve noticed, such as changes in
-              appetite or energy, vomiting, discharge, swelling, possible
-              pregnancy, or anything else that concerns you.
-            </p>
-            <textarea
-              id="medical-concerns"
-              rows={4}
-              aria-describedby="medical-concerns-hint"
-              className={controlClass}
-              {...register("medicalConcerns")}
-            />
-          </div>
         </div>
       </section>
 
@@ -843,7 +942,7 @@ export function GetHelpForm({
             Request received.
           </p>
           <p className="mt-2 text-text">
-            Macon Moves Animal Care has received your request and will review it.
+            {receivedMessage(received)}
           </p>
         </div>
       )}

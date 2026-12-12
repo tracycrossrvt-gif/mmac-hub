@@ -39,7 +39,7 @@ function harness(options = {}) {
     } },
   });
   const rawSubmit = load(actionPath).submitGetHelpRequest;
-  return { calls, schema: load(schemaPath).getHelpSchema, rawSubmit,
+  return { calls, schema: load(schemaPath).getHelpV2Schema, rawSubmit,
     submit: (data) => rawSubmit({ submissionId, contractVersion: 2, data }) };
 }
 

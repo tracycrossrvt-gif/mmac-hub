@@ -14,7 +14,13 @@ const legacyData = () => ({ firstName: "Test", lastName: "Only", phone: "555-010
   helpSummary: "PRIVATE_HELP_TEXT", medicalConcerns: "PRIVATE_MEDICAL", availableDays: ["monday"] });
 const surgery = "50000000-0000-0000-0000-000000000101";
 const vaccineClinic = "50000000-0000-0000-0000-000000000103";
-const data = () => ({ ...legacyData(), serviceIds: [vaccineClinic, surgery], serviceAdviceRequested: false });
+// What the form saves since MMAC-17 (contract v3): shared fields plus 1–3 animals.
+const data = () => {
+  const { species, sex, alteredStatus, rabiesStatus, preventionUseStatus, medicalConcerns, ...shared } = legacyData();
+  const animal = { species, sex, alteredStatus, rabiesStatus, preventionUseStatus, medicalConcerns,
+    serviceIds: [vaccineClinic, surgery], serviceAdviceRequested: false };
+  return { ...shared, animals: [animal, { ...animal, animalName: "Test Pepper", species: "cat", serviceIds: [surgery] }] };
+};
 function storage() {
   const values = new Map();
   return { getItem: k => values.get(k) ?? null, setItem: (k,v) => values.set(k,v), removeItem: k => values.delete(k) };
@@ -33,6 +39,21 @@ test("snapshot is cloned, immutable, stored before return and reusable after rel
   assert.equal(generated, 1);
   assert.throws(() => begin(s, data(), () => { generated++; return id; }));
   assert.equal(generated, 1);
+});
+
+test("new attempts are contract 3, with every animal frozen in order", () => {
+  const s = storage(), pending = begin(s, data(), () => id);
+  assert.equal(pending.submission.contractVersion, 3);
+  assert.equal(JSON.parse(s.getItem(key)).submission.contractVersion, 3);
+  assert.deepEqual(pending.submission.data.animals.map((a) => a.species), ["dog", "cat"]);
+  assert.throws(() => pending.submission.data.animals.push({}));
+  assert.throws(() => { pending.submission.data.animals[1].species = "dog"; });
+});
+
+test("flat one-animal data is no longer accepted for a new attempt", () => {
+  const s = storage();
+  assert.throws(() => begin(s, { ...legacyData(), serviceIds: [surgery], serviceAdviceRequested: false }, () => id));
+  assert.equal(s.getItem(key), null);
 });
 
 test("confirmed success replaces all sensitive data with a minimal receipt", () => {

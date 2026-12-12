@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { getHelpSubmissionSchema, type GetHelpSubmission } from "../validation/getHelpSubmissionSchema";
-import type { GetHelpFormData, GetHelpV3Input } from "../validation/getHelpSchema";
+import type { GetHelpFormData, GetHelpFormInput } from "../validation/getHelpSchema";
+import { receivedNames } from "../animalLabels";
 
 // The record format is unchanged (version 1). The submission inside carries its
-// own contract: v2 (with services) for new attempts until the form switches to v3
-// (MMAC-17), v3 (multiple animals) after that, or v1 for an attempt saved before
-// Slice 2a. Every saved contract must still restore and retry exactly as saved.
+// own contract: v3 (multiple animals) for new attempts, v2 for an attempt saved
+// before Slice 2b, or v1 for one saved before Slice 2a. Every saved contract must
+// still restore and retry exactly as saved.
 
 export const submissionStorageKey = "mmac.public-assistance-attempt.v1";
 // Non-sensitive marker survives emergency snapshot removal. A reload must not
@@ -39,11 +40,11 @@ function freezeAttempt(attempt: PublicSubmissionAttempt): PublicSubmissionAttemp
   return Object.freeze(attempt);
 }
 
-// For DISPLAY of a restored attempt in the v3 (multi-animal) form only: a v1/v2
+// For DISPLAY of a restored attempt in the (multi-animal) form only: a v1/v2
 // snapshot is flat, so it becomes one animal. Retry must always send
 // attempt.submission as saved, never these values. Returns fresh copies, so the
 // frozen snapshot is never handed to the form library.
-export function toFormValues(submission: GetHelpSubmission): GetHelpV3Input {
+export function toFormValues(submission: GetHelpSubmission): GetHelpFormInput {
   if ("contractVersion" in submission && submission.contractVersion === 3) {
     const { animals, availableDays, ...shared } = submission.data;
     return {
@@ -68,6 +69,14 @@ export function toFormValues(submission: GetHelpSubmission): GetHelpV3Input {
       serviceAdviceRequested: serviceAdviceRequested ?? false,
     }],
   };
+}
+
+// Success card names (D10), from the saved submission rather than the live form,
+// so they are right after a retry or a reload while the attempt is pending.
+export function submittedAnimalNames(submission: GetHelpSubmission): string[] {
+  return receivedNames("contractVersion" in submission && submission.contractVersion === 3
+    ? submission.data.animals.map((animal) => animal.animalName)
+    : [submission.data.animalName]);
 }
 
 export function readSubmissionAttempt(storage: AttemptStorage): PublicSubmissionAttempt | null {
@@ -105,7 +114,7 @@ export function beginSubmissionAttempt(
   if (readSubmissionAttempt(storage) !== null) throw new Error("An attempt already exists");
   // Parsing clones the caller's form data. Neither later edits nor retries may
   // change this snapshot. Save and verify it BEFORE the first network call.
-  const submission = getHelpSubmissionSchema.parse({ submissionId: makeId(), contractVersion: 2, data });
+  const submission = getHelpSubmissionSchema.parse({ submissionId: makeId(), contractVersion: 3, data });
   const attempt = freezeAttempt({ version: 1, state: "pending", submission }) as PendingSubmissionAttempt;
   writeAttempt(storage, attempt);
   return attempt;

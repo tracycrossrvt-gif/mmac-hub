@@ -2,11 +2,11 @@
 
 This is the single source of truth for where the project stands. Humans and coding agents read it at the start of every session and update it at the end of every step.
 
-**Current step:** Slice 2b admin view (MMAC-36)
+**Current step:** Slice 2b public form (MMAC-17)
 **Next step:** Pre-pilot task (Phase 4.5): distinguish auth service errors from "not signed in"
 **Live demo:** https://mmac-hub.vercel.app (portfolio demo, test data only). Deployed from `main` 2026-11-08; now includes Slice 2a (requested services).
 **Launch target:** live portfolio demo by Sunday 2026-11-08 evening. Shared with MMAC and employers; test data only.
-**Active branch:** `MMAC-36-admin-multiple-animals` (work on short-lived branches, merged by pull request)
+**Active branch:** `MMAC-17-multi-animal-form` (work on short-lived branches, merged by pull request)
 **Last updated:** 2026-12-12
 
 ---
@@ -171,9 +171,11 @@ Step 3 of the Get Help workflow ("Request Services") for a single animal, using 
     - 2026-12-12: code and tests done on `MMAC-35-save-multiple-animals`. Migration 20261212000000; down migration prepared in `supabase/rollback/` (not applied). Node 361/361 with PGlite; PGlite rehearsal 31/31 on 0.3.14 (PG 17.5) and 0.5.8 (PG 18.3); tsc, lint, build clean.
     - Done 2026-12-12: migration 20261212000000 applied to the dev project (`ejvhnioxqsorqxgdvkix`): backup outside the repo, dry run, db push. Verified: 26 migrations recorded; one submit function with the new `p_animals` signature; EXECUTE only for service_role; receipts check allows (1, 2, 3); `sort_order` present, 9 rows, no nulls; `public_submission_animals.sql` passed and rolled back. NOTICE: existing SELECT covers `request_animals.sort_order`. Live demo still works on the deployed v2 code (fictional request submitted and checked in admin).
     - Merged to `main` via PR #11 after the dev DB rollout; Vercel deployed.
-  - [ ] **MMAC-36** Admin view: every animal in entered order; animal count on the request list
+  - [x] **MMAC-36** Admin view: every animal in entered order; animal count on the request list
     - 2026-12-12: done on `MMAC-36-admin-multiple-animals` (not merged). Shared ordering helper (sort_order, nulls last, then created_at, then id); detail sorts animals and numbers cards ("Animal 2 of 3 · Pepper · Cat") when there's more than one, keeping the page's existing species capitalisation; list shows "N animals: …" and no longer hides a request with no animals. No migration needed (service_role already has table SELECT on request_animals). Node 372/372 with PGlite; tsc, lint, build clean. Single-animal markup identical before and after; browser check against the dev project at 375 and 1280 matched the live site (Tracy, 2026-12-12).
-  - [ ] **MMAC-17** Form: add/remove up to 3 animals, per-animal prescreen and services
+    - Merged to `main` via PR #12.
+  - [ ] **MMAC-17** Form: add/remove up to 3 animals, per-animal prescreen and services ← current
+    - 2026-12-12: code and tests done on `MMAC-17-multi-animal-form` (not merged). One card per animal (useFieldArray), "Add another animal" up to 3, then the limit message (D4); Remove on animals 2 and 3 only (D5), with focus moving to the card above and one polite live region for added / removed / pruned-services announcements; ids prefixed `animal-N-`; error summary entries name the animal ("Animal 2 (Pepper): …", D8) in page order; services and their pruning per animal. New attempts are contract v3; saved v1/v2 attempts restore as one animal, stay locked and retry exactly as saved. Restore now uses `toFormValues`. Schemas renamed per design §7: `getHelpSchema` is v3, `getHelpV2Schema` is the frozen v2. Success card (D10, copy chosen by Tracy): heading "Request received." with "We received your request for Biscuit, Pepper and Animal 3. Macon Moves Animal Care will review it."; after a reload once complete it shows the existing text. The Slice 2a hint "Start with one animal…" is removed (Tracy). Node 392/392 with PGlite; tsc, lint, build clean. Local dev server against the dev project: two fictional v3 requests (one animal; three animals: dog with Surgery, unaltered female cat, unnamed other) sent through the form's Server Action, both returned success with status new. Browser check passed at 375 / 768 / 1280 (Tracy, 2026-12-12): add/remove including keyboard, error summary naming, three-animal submit, success card, and the admin view.
 
 ---
 
@@ -208,4 +210,6 @@ Things noticed during a step but out of scope. Triage these between steps.
 - Optional: a fictional three-animal request in `seed.sql` for local demos of Slice 2b. Found in MMAC-34.
 - Slice 2a's design (§4.8) promised a prepared down migration, but none was committed. Slice 2b's down migration restores the 2a function, so 2a's own rollback is still missing. Found in MMAC-35.
 - `supabase/rollback/` is a new folder for prepared down migrations (kept out of `supabase/migrations` so `db push` never runs them). Mention it in the README or a contributing note. Found in MMAC-35.
-- `GetHelpForm.tsx` restores a saved attempt with `reset(saved.submission.data)`. That still type-checks now that the data can be v3, so nothing will flag it; MMAC-17 must switch it to `toFormValues`. Found in MMAC-35.
+- ~~`GetHelpForm.tsx` restores a saved attempt with `reset(saved.submission.data)`. That still type-checks now that the data can be v3, so nothing will flag it; MMAC-17 must switch it to `toFormValues`. Found in MMAC-35.~~ Done in MMAC-17 (2026-12-12): restore uses `toFormValues`; a restored v2 attempt shows one animal (tested).
+- After a deploy, a tab still open on the old build calls a Server Action ID that no longer exists ("Failed to find Server Action", per the Next.js docs). For a pending saved attempt, the form treats that as "could not confirm" and offers Retry, which fails the same way until the page is reloaded. Consider telling the applicant to reload when this happens, or pinning action IDs across deploys. Found in MMAC-17.
+- Form tests run the component in a `vm` sandbox; RHF only clones plain objects from its own realm, so the shared test harness (`tests/helpers/get-help-form.mjs`) copies the form defaults across. Worth knowing before writing new form tests. Found in MMAC-17.
