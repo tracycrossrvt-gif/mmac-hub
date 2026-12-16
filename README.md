@@ -56,6 +56,12 @@ npm run dev
 
 Run available verification commands from `package.json` before deploying changes.
 
+### Database migrations and rollbacks
+
+All schema changes go through migration files in `supabase/migrations` and the Supabase CLI, never the Supabase SQL Editor, so migration history stays accurate.
+
+Prepared down migrations live in `supabase/rollback/`. They are kept outside `supabase/migrations` on purpose, so `supabase db push` never runs them. To use one, follow the instructions at the top of the file: copy it into `supabase/migrations` with a new timestamp later than every applied migration, then apply it with the Supabase CLI.
+
 ## Role and approach
 
 I am developing MMAC Hub from operational problem discovery through data modeling, frontend flows, server-side authorization, and workflow reliability. My veterinary operations background helps identify real-world constraints, while the implementation emphasizes maintainable software and explicit, testable rules.

@@ -7,7 +7,7 @@ This is the single source of truth for where the project stands. Humans and codi
 **Live demo:** https://mmac-hub.vercel.app (portfolio demo, test data only). Deployed from `main` 2026-11-08; now includes Slice 2a (requested services).
 **Launch target:** live portfolio demo by Sunday 2026-11-08 evening. Shared with MMAC and employers; test data only.
 **Active branch:** none between sprints (work on short-lived branches, merged by pull request)
-**Last updated:** 2026-12-12
+**Last updated:** 2026-12-16
 
 ---
 
@@ -212,7 +212,7 @@ Things noticed during a step but out of scope. Triage these between steps.
 - ~~The admin request list joins `request_animals!inner`, so a request with no animals would not appear at all. Not reachable from the public form; matters once staff can create or edit requests. Found in MMAC-34.~~ Done in MMAC-36 (2026-12-12): the list no longer uses an inner join and shows "No animals recorded"; covered by a test.
 - Optional: a fictional three-animal request in `seed.sql` for local demos of Slice 2b. Found in MMAC-34.
 - Slice 2a's design (§4.8) promised a prepared down migration, but none was committed. Slice 2b's down migration restores the 2a function, so 2a's own rollback is still missing. Found in MMAC-35.
-- `supabase/rollback/` is a new folder for prepared down migrations (kept out of `supabase/migrations` so `db push` never runs them). Mention it in the README or a contributing note. Found in MMAC-35.
+- ~~`supabase/rollback/` is a new folder for prepared down migrations (kept out of `supabase/migrations` so `db push` never runs them). Mention it in the README or a contributing note. Found in MMAC-35.~~ Done 2026-12-16: README now has a "Database migrations and rollbacks" section.
 - ~~`GetHelpForm.tsx` restores a saved attempt with `reset(saved.submission.data)`. That still type-checks now that the data can be v3, so nothing will flag it; MMAC-17 must switch it to `toFormValues`. Found in MMAC-35.~~ Done in MMAC-17 (2026-12-12): restore uses `toFormValues`; a restored v2 attempt shows one animal (tested).
 - The session-refresh proxy (`src/lib/supabase/proxy.ts`) ignores `getUser` errors silently. That's fine (pages re-check), but an Auth outage now logs once per page check and not at all in the proxy. Consider whether outage logs need rate limiting or an alert once the pilot is live. Found in MMAC-32.
 - After a deploy, a tab still open on the old build calls a Server Action ID that no longer exists ("Failed to find Server Action", per the Next.js docs). For a pending saved attempt, the form treats that as "could not confirm" and offers Retry, which fails the same way until the page is reloaded. Consider telling the applicant to reload when this happens, or pinning action IDs across deploys. Found in MMAC-17. Now MMAC-40.
